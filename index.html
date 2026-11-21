@@ -130,7 +130,13 @@
       <div class="pattern-ui" hidden>
         <div class="row wrap">
           <label class="inline">Pattern <select class="pattern"></select></label>
+          <button type="button" class="prename ghost" hidden>Rename</button>
           <button type="button" class="pdelete ghost" hidden>Delete recording</button>
+        </div>
+        <div class="prename-row row wrap" hidden>
+          <label class="inline">New name <input class="prename-input" maxlength="30"></label>
+          <button type="button" class="prename-save primary">Save</button>
+          <button type="button" class="prename-cancel ghost">Cancel</button>
         </div>
         <canvas class="preview" width="600" height="60" aria-hidden="true"></canvas>
         <div class="motor-row strength-row">

@@ -105,6 +105,14 @@ const patternValue = (p, motor, i) => {
   const track = p.tracks ? p.tracks[motor % p.tracks.length] : p.steps;
   return track[i % track.length];
 };
+// Rename keeps the id, so toys playing it, sync and the pattern lists all follow. Returns false if it isn't yours.
+function renamePattern(id, name) {
+  const i = customPatterns.findIndex((p) => p.id === id);
+  if (i >= 0) { customPatterns[i] = { ...customPatterns[i], name }; savePatterns(); return true; }
+  const r = recordings.findIndex((p) => p.id === id);
+  if (r >= 0) { recordings[r] = { ...recordings[r], name }; saveRecordings(); return true; }
+  return false;
+}
 function savePatterns() { store.set('toydeck.patterns', customPatterns); refreshPatternSelects(); }
 function saveRecordings() {
   const ok = store.set('toydeck.recordings', recordings);
@@ -768,6 +776,9 @@ function buildToyCard(toy) {
     recName: $('.rec-name', el),
     patternSel: $('.pattern', el),
     pdelete: $('.pdelete', el),
+    prename: $('.prename', el),
+    prenameRow: $('.prename-row', el),
+    prenameInput: $('.prename-input', el),
     preview: $('.preview', el),
     pstrength: $('.pstrength', el),
     pstrengthOut: $('.pstrength-out', el),
@@ -845,9 +856,31 @@ function buildToyCard(toy) {
   fillPatternSelect(ui.patternSel, toy);
   ui.patternSel.addEventListener('change', () => {
     toy.patternId = ui.patternSel.value;
+    ui.prenameRow.hidden = true;
     toy.phase = 0;
     if (findPattern(toy.patternId).recorded) setStrength(toy, 100);
     syncToyUI(toy);
+  });
+  // Rename a drawn pattern or a recording (built-ins can't be renamed). Drawn patterns are shared, so every toy's list follows.
+  const closeRename = () => { ui.prenameRow.hidden = true; };
+  ui.prename.addEventListener('click', () => {
+    ui.prenameRow.hidden = false;
+    ui.prenameInput.value = findPattern(toy.patternId).name;
+    ui.prenameInput.focus();
+    ui.prenameInput.select();
+  });
+  const doRename = () => {
+    const name = ui.prenameInput.value.trim();
+    if (!name) { ui.prenameInput.focus(); return; }
+    const old = findPattern(toy.patternId).name;
+    if (renamePattern(toy.patternId, name)) say(`Renamed “${old}” to “${name}”.`);
+    closeRename();
+  };
+  $('.prename-save', el).addEventListener('click', doRename);
+  $('.prename-cancel', el).addEventListener('click', closeRename);
+  ui.prenameInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); doRename(); }
+    else if (e.key === 'Escape') { e.preventDefault(); closeRename(); }
   });
   ui.pdelete.addEventListener('click', () => confirmTap(ui.pdelete, 'Tap again to delete', () => {
     const p = findPattern(toy.patternId);
@@ -1002,6 +1035,33 @@ function renderSliders(toy) {
 const THUMB_PX = 16;   // native range thumb width: brackets sit just outside the thumb at each limit
 const LOCK_SVG = (closed) => `<svg viewBox="0 0 16 16" width="18" height="18" aria-hidden="true"><rect x="3" y="7" width="10" height="8" rx="1.5" fill="currentColor"/>`
   + `<path d="${closed ? 'M5 7V5a3 3 0 0 1 6 0v2' : 'M5 7V5a3 3 0 0 1 5.8-1'}" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>`;
+// Padlocks only change on a press-and-hold (or Enter/Space from a keyboard). A quick tap, a brush while scrolling
+// or a near-miss reaching for On/Off does nothing but show a hint, so a lock can't flip by accident.
+const LOCK_HOLD_MS = 600;
+function holdToToggle(btn, toggle) {
+  let timer = 0;
+  let start = null;
+  let held = false;
+  const cancel = () => { clearTimeout(timer); timer = 0; start = null; btn.classList.remove('holding'); };
+  btn.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
+    held = false;
+    start = { x: e.clientX, y: e.clientY, id: e.pointerId };
+    btn.classList.add('holding');   // fills up while held
+    timer = setTimeout(() => { cancel(); held = true; toggle(); navigator.vibrate?.(30); }, LOCK_HOLD_MS);
+  });
+  btn.addEventListener('pointermove', (e) => {
+    if (start && e.pointerId === start.id && Math.hypot(e.clientX - start.x, e.clientY - start.y) > 12) cancel();   // finger is scrolling
+  });
+  for (const t of ['pointerup', 'pointercancel', 'pointerleave']) btn.addEventListener(t, cancel);
+  btn.addEventListener('contextmenu', (e) => e.preventDefault());   // long-press menu on phones
+  btn.addEventListener('click', (e) => {
+    e.preventDefault();
+    if (e.detail === 0) { toggle(); return; }   // keyboard: already deliberate
+    if (!held) say('Hold the padlock for a moment to lock or unlock it.');
+    held = false;
+  });
+}
 function addLimitBrackets(toy, m, wrap, input, out, title) {
   // Lock: once the limits are right, lock them so the brackets can't be moved by accident. The slider still works.
   const lockBtn = document.createElement('button');
@@ -1012,16 +1072,15 @@ function addLimitBrackets(toy, m, wrap, input, out, title) {
     const on = isLocked();
     lockBtn.innerHTML = LOCK_SVG(on);
     lockBtn.setAttribute('aria-pressed', String(on));
-    lockBtn.setAttribute('aria-label', `${title} limits ${on ? 'locked: tap to unlock' : 'unlocked: tap to lock'}`);
-    lockBtn.title = on ? 'Limits locked — tap to unlock' : 'Lock these limits';
+    lockBtn.setAttribute('aria-label', `${title} limits ${on ? 'locked: hold to unlock' : 'unlocked: hold to lock'}`);
+    lockBtn.title = on ? 'Limits locked — hold to unlock' : 'Hold to lock these limits';
     wrap.classList.toggle('lim-locked', on);
     for (const h of Object.values(handles)) {
       h.tabIndex = on ? -1 : 0;
       h.setAttribute('aria-disabled', String(on));
     }
   };
-  lockBtn.addEventListener('click', (e) => {
-    e.preventDefault();   // inside the label: don't hand the tap to the slider
+  holdToToggle(lockBtn, () => {
     const on = !isLocked();
     if (toy.linked) toy.limitLocks.fill(on); else toy.limitLocks[m] = on;
     hideTip();
@@ -1208,12 +1267,12 @@ function renderMinPowers(toy) {
       const on = toy.minLocks[m];
       lock.innerHTML = LOCK_SVG(on);
       lock.setAttribute('aria-pressed', String(on));
-      lock.setAttribute('aria-label', `${motorTitle(toy, m)} minimum ${on ? 'locked: tap to unlock' : 'unlocked: tap to lock'}`);
-      lock.title = on ? 'Minimum locked — tap to unlock' : 'Lock this minimum';
+      lock.setAttribute('aria-label', `${motorTitle(toy, m)} minimum ${on ? 'locked: hold to unlock' : 'unlocked: hold to lock'}`);
+      lock.title = on ? 'Minimum locked — hold to unlock' : 'Hold to lock this minimum';
       input.disabled = on;
       row.classList.toggle('min-locked', on);
     };
-    lock.addEventListener('click', () => {
+    holdToToggle(lock, () => {
       toy.minLocks[m] = !toy.minLocks[m];
       drawLock();
       saveToySettings(toy);
@@ -1244,7 +1303,7 @@ function syncToyUI(toy) {
   const p = findPattern(toy.patternId);
   ui.offset.closest('label').hidden = toy.motors < 2 || !!p.tracks;
   fillPatternSelect(ui.patternSel, toy);
-  ui.pdelete.hidden = !p.recorded;
+  refreshPatternButtons(toy);
   renderSliders(toy);
   renderSlotMap(toy);
   refreshRecUI(toy);
@@ -1368,12 +1427,19 @@ function fillPatternSelect(sel, toy = null) {
   sel.value = !toy && want === '__manual' ? want : valid.some((p) => p.id === want) ? want : BUILTIN[0].id;
   if (toy) toy.patternId = sel.value;
 }
+// Rename shows for your own patterns and recordings; Delete only for recordings (drawn patterns are deleted in Edit patterns).
+function refreshPatternButtons(toy) {
+  const p = findPattern(toy.patternId);
+  toy.ui.pdelete.hidden = !p.recorded;
+  toy.ui.prename.hidden = !!p.builtin;
+  if (p.builtin) toy.ui.prenameRow.hidden = true;
+}
 function refreshPatternSelects() {
   fillPatternSelect($('#all-pattern'));
   for (const toy of toys.values()) {
     if (!toy.ui) continue;
     fillPatternSelect(toy.ui.patternSel, toy);
-    toy.ui.pdelete.hidden = !findPattern(toy.patternId).recorded;
+    refreshPatternButtons(toy);
     drawPreview(toy);
   }
 }
@@ -1805,11 +1871,12 @@ $('#pd-save').addEventListener('click', () => {
   if (!editing.id) editing.id = `c${Date.now().toString(36)}`;
   const saved = { id: editing.id, name, stepMs: editing.stepMs, steps: [...editing.steps] };
   const i = customPatterns.findIndex((p) => p.id === saved.id);
+  const renamedFrom = i >= 0 && customPatterns[i].name !== name ? customPatterns[i].name : null;
   if (i >= 0) customPatterns[i] = saved; else customPatterns.push(saved);
   savePatterns();
   fillEditorSelect();
   pd.select.value = saved.id;
-  pd.msg.textContent = `Saved “${name}”. It's now in every toy's pattern list (marked ★).`;
+  pd.msg.textContent = renamedFrom ? `Renamed “${renamedFrom}” to “${name}” and saved.` : `Saved “${name}”. It's now in every toy's pattern list (marked ★).`;
 });
 $('#pd-delete').addEventListener('click', () => {
   if (!editing.id) { newPattern(); return; }
