@@ -1917,15 +1917,36 @@ const byId = (list) => Object.fromEntries(list.map((p) => [p.id, p]));
 const toList = (map, order) => [...order.filter((p) => p.id in map).map((p) => map[p.id]),
   ...Object.values(map).filter((p) => !order.some((o) => o.id === p.id))];
 
-function merge3(base, local, remote) {
+function merge3(base, local, remote, mergeItem) {
   const out = {};
   for (const id of new Set([...Object.keys(base), ...Object.keys(local), ...Object.keys(remote)])) {
     const sb = base[id] && stable(base[id]), sl = local[id] && stable(local[id]), sr = remote[id] && stable(remote[id]);
     let v;
-    if (sl === sr || sr === sb) v = local[id];   // same, or only this device changed it
+    if (mergeItem && local[id] && remote[id]) v = mergeItem(base[id] ?? {}, local[id], remote[id]);
+    else if (sl === sr || sr === sb) v = local[id];   // same, or only this device changed it
     else if (sl === sb) v = remote[id];          // only the other device changed (or deleted) it
     else v = local[id] ?? remote[id];            // both changed: this device wins; deleted here but edited there: keep the edit
     if (v !== undefined) out[id] = v;
+  }
+  return out;
+}
+// Toy settings merge setting by setting, and per motor for per-motor settings. Whole-toy merging let a device (or a
+// second window) that had only moved a slider send back its old padlocks, limits and minimums with the slider, so
+// padlocks flipped on their own (seen in the sync repo 2026-11-22). A setting missing on one side (an older copy of
+// the app) counts as unchanged, never as "turned off".
+const PER_MOTOR = new Set(['levels', 'limits', 'limitLocks', 'minLocks', 'minPowers', 'motorTypes']);
+const pick3 = (b, l, r) => {
+  const sl = stable(l), sr = stable(r);
+  return sl === sr || sr === stable(b) ? l : sl === stable(b) ? r : l;   // both changed: this device wins
+};
+function mergeToy(base, local, remote) {
+  const out = {};
+  for (const k of new Set([...Object.keys(local), ...Object.keys(remote)])) {
+    const b = base[k], l = local[k], r = remote[k];
+    if (r === undefined) out[k] = l;
+    else if (l === undefined) out[k] = r;
+    else if (PER_MOTOR.has(k) && [b, l, r].every((a) => Array.isArray(a) && a.length === l.length)) out[k] = l.map((_, i) => pick3(b[i], l[i], r[i]));
+    else out[k] = pick3(b, l, r);
   }
   return out;
 }
@@ -2011,7 +2032,7 @@ async function syncOnce() {
     remote[name] = got.data ?? base[name];
   }
   const merged = {};
-  for (const name of Object.keys(SYNC_SECTIONS)) merged[name] = merge3(base[name], local[name], remote[name]);
+  for (const name of Object.keys(SYNC_SECTIONS)) merged[name] = merge3(base[name], local[name], remote[name], name === 'toys' ? mergeToy : null);
   const rename = dedupeToys(merged.toys, local.toys, remote.toys);
   for (const r of Object.values(merged.recordings)) {
     if (rename[r.toyKey]) merged.recordings[r.id] = { ...r, toyKey: rename[r.toyKey] };
