@@ -110,16 +110,15 @@
           <label><input type="radio" value="manual" checked> Manual</label>
           <label><input type="radio" value="pattern"> Pattern</label>
         </div>
+        <!-- Record sits between the mode switch and Start/Stop (user, 2026-12-01); shown in Manual only -->
+        <button type="button" class="rec" title="Record pattern: records your slider moves">● Record</button>
         <button type="button" class="run" aria-pressed="false">Start</button>
       </div>
 
       <div class="manual-ui">
+        <span class="rec-time muted" aria-live="polite"></span>
         <label class="inline check"><input type="checkbox" class="link" checked> Same level for all motors</label>
         <div class="motor-sliders"></div>
-        <div class="row wrap">
-          <button type="button" class="rec">● Record pattern</button>
-          <span class="rec-time muted" aria-live="polite"></span>
-        </div>
         <div class="rec-save row wrap" hidden>
           <label class="inline">Name <input class="rec-name" maxlength="30"></label>
           <button type="button" class="rec-keep primary">Save</button>

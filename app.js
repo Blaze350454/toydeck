@@ -582,7 +582,7 @@ function discardRecording(toy) {
 }
 function refreshRecUI(toy) {
   const { ui } = toy;
-  ui.rec.textContent = toy.rec ? '■ Stop recording' : '● Record pattern';
+  ui.rec.textContent = toy.rec ? '■ Stop rec' : '● Record';
   ui.rec.classList.toggle('recording', !!toy.rec);
   ui.recSave.hidden = !toy.recDraft;
 }
@@ -1299,6 +1299,7 @@ function syncToyUI(toy) {
   const noMotors = toy.motors === 0;   // e.g. a suction-only toy: just its feature controls
   $('.mode-row', ui.el).hidden = noMotors;
   ui.manual.hidden = noMotors || toy.mode !== 'manual';
+  ui.rec.hidden = noMotors || toy.mode !== 'manual';   // Record lives in the mode row now
   ui.pattern.hidden = noMotors || toy.mode !== 'pattern';
   const p = findPattern(toy.patternId);
   ui.offset.closest('label').hidden = toy.motors < 2 || !!p.tracks;

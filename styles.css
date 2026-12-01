@@ -380,3 +380,17 @@ dialog::backdrop { background: #0008; }
 .type-wiggle input[type="range"] { accent-color: var(--wiggle); }
 .type-flip input[type="range"] { accent-color: var(--flip); }
 .type-suction input[type="range"] { accent-color: var(--suction); }
+
+/* Record button sits in the mode row (between Manual/Pattern and Start); its timer shows above the sliders */
+.mode-row { flex-wrap: wrap; gap: 0.4rem; }
+.mode-row .seg label { padding-inline: 0.7rem; }
+.mode-row button.run { min-inline-size: 5.5rem; }
+.mode-row button.rec { white-space: nowrap; }
+.rec-time { display: block; }
+.rec-time:empty { display: none; }
+@media (max-width: 460px) {
+  .mode-row { gap: 0.3rem; font-size: 0.92rem; }
+  .mode-row .seg label { padding-inline: 0.5rem; }
+  .mode-row button.rec { padding-inline: 0.55rem; }
+  .mode-row button.run { min-inline-size: 0; padding-inline: 0.8rem; }
+}
