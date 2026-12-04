@@ -394,3 +394,10 @@ dialog::backdrop { background: #0008; }
   .mode-row button.rec { padding-inline: 0.55rem; }
   .mode-row button.run { min-inline-size: 0; padding-inline: 0.8rem; }
 }
+
+/* Pattern mode: which motors the pattern drives. On = filled in the motor's colour; Off = outlined, struck through. */
+.pmotors { display: flex; align-items: center; flex-wrap: wrap; gap: 0.5rem; margin-block: 0.25rem; }
+.pmotors[hidden] { display: none; }
+.pmotor-btns { display: flex; flex-wrap: wrap; gap: 0.4rem; }
+.pmotor { font-weight: 700; border-color: var(--type, var(--accent)); color: var(--muted, inherit); text-decoration: line-through; opacity: 0.75; }
+.pmotor[aria-pressed="true"] { background: var(--type, var(--accent)); border-color: var(--type, var(--accent)); color: #fff; text-decoration: none; opacity: 1; }

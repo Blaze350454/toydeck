@@ -36,9 +36,10 @@ The **J-** that every JoyHub toy name starts with is left off on screen (J-Phant
 | **Same level for all motors** | One slider (and one On/Off) for every motor. Its [ ] set the limits for every motor. |
 | **● Record** (Manual mode, between Manual/Pattern and Start) | Records your slider moves live as a pattern (each motor separately) until you tap **■ Stop rec**, then name and **Save** it. Recordings belong to that toy and appear in its Pattern list marked **●**. Recording starts the toy for you. |
 | **Pattern** list | Built-in patterns, your drawn patterns (★) and this toy's recordings (●); your own are listed A–Z. **Rename** (shown for your own patterns and recordings) changes the selected one's name. **Delete recording** removes a recording (tap twice). |
+| **Motors** (Pattern mode, toys with 2+ motors) | One button per motor (Vibe 1, Vibe 2, Thrust…). Tap to choose which motors the pattern drives: coloured = on, grey and struck through = off and still. Works for built-in patterns, your drawn ones and recordings. Remembered per toy and synced. |
 | **Strength + On/Off** | How strong the pattern plays. Off = toy goes quiet while the pattern keeps its place. |
 | **Speed + On/Off** | How fast the pattern plays. Off = the pattern freezes on its current step and holds it. |
-| **Offset motors** | On multi-motor toys, the motors take turns instead of moving together. |
+| **Offset motors** | When 2 or more motors are on under **Motors**, those motors take turns instead of moving together. |
 | **Heat** | On/Off (only shown if you tick Heat in Toy settings). |
 | **Suction** | Off / 1 / 2 / 3 … levels (only shown if you tick Suction in Toy settings). |
 | **Battery 73%** | Next to the name, if the toy reports battery. Turns red below 20%. |
@@ -63,7 +64,7 @@ Opens **minimized**, like the toy cards: tap **All toys** to open its controls, 
 - **Turn on by function:** one row per function your toys have, each with its own On/Off: motors (**Vibe 1**, **Vibe 2**, … **Thrust**, **Wiggle**, **Flipper**, **Suction**, with a level slider), **Heat**, **Lights**, **Squeeze**, **Ripple**, **Squirt**, and **Suction levels** (Off / level buttons).
   - Motor rows are numbered when any toy has more than one of that kind: **Vibe 1** = every toy's first vibe motor, **Vibe 2** = every toy's second, matching the names on the toy cards.
   - **On** sets that function on every *connected* toy that has it to the row's level and starts it. A stopped toy starts with only that function; its other motors stay off.
-  - **Off** turns that function off on every toy. A toy playing a **pattern** stops completely, because a pattern drives all its motors together.
+  - **Off** turns that function off on every toy. On a toy playing a **pattern**, those motors are switched off under **Motors** and the rest keep playing; if none are left, the toy stops.
   - **Override** (one button, at the top of the list) covers every motor on every toy. **On**: the row sliders set the levels, over the toys' own sliders; toy sliders show "All toys 80%" and are locked.
     **Off** (the default): each toy uses its own sliders (set them on each toy) and the row sliders hide. Your own levels come back exactly as you left them.
   - Moving a row's slider switches it on, like a toy's own slider. Override is remembered on this device.

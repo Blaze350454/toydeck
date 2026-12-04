@@ -164,10 +164,11 @@ const readLimits = (s) => Array.from({ length: 4 }, (_, i) => {
 });
 const readLimitLocks = (s) => Array.from({ length: 4 }, (_, i) => s?.limitLocks?.[i] === true);   // 🔒: brackets can't move
 const readMinLocks = (s) => Array.from({ length: 4 }, (_, i) => s?.minLocks?.[i] === true);       // 🔒: minimum power can't move
+const readPatMotors = (s) => Array.from({ length: 4 }, (_, i) => s?.patMotors?.[i] !== false);    // motors a pattern drives (default all)
 const limitLevel = (toy, m, v) => clamp(v, toy.limits[m][0] / 100, toy.limits[m][1] / 100);
 function saveToySettings(toy) {
   toySettings[toy.key] = {
-    motors: toy.motors, slots: toy.slots, minPowers: toy.minPowers, minPower: toy.minPowers[0], limits: toy.limits, limitLocks: toy.limitLocks, minLocks: toy.minLocks, linked: toy.linked, levels: toy.levels, name: toy.name,
+    motors: toy.motors, slots: toy.slots, minPowers: toy.minPowers, minPower: toy.minPowers[0], limits: toy.limits, limitLocks: toy.limitLocks, minLocks: toy.minLocks, patMotors: toy.patMotors, linked: toy.linked, levels: toy.levels, name: toy.name,
     hasHeat: toy.hasHeat, hasSuck: toy.hasSuck, suckLevels: toy.suckLevels, motorTypes: toy.motorTypes,
     extras: Object.keys(EXTRAS).filter((k) => toy.hasExtra[k]),
   };
@@ -188,6 +189,7 @@ function makeToy(key, saved = {}) {
     limits: readLimits(saved),         // per motor slider [low, high] %
     limitLocks: readLimitLocks(saved), // per motor: limits locked
     minLocks: readMinLocks(saved),     // per motor: minimum power locked
+    patMotors: readPatMotors(saved),   // per motor: does Pattern mode drive it
     // Slider positions are remembered; motors always start Off so nothing runs on connect.
     levels: Array.from({ length: 4 }, (_, i) => saved.levels?.[i] ?? 0),
     enabled: [true, true, true, true],   // per-motor On/Off; the card's Start/Stop is the main switch
@@ -461,6 +463,11 @@ function effectiveLevel(toy, m) {
 }
 function overridden() { return panelOverrides(); }
 
+// Motors a pattern drives (Pattern mode's motor buttons). Indexes, 0-based.
+function patternMotors(toy) {
+  return Array.from({ length: toy.motors }, (_, m) => m).filter((m) => toy.patMotors[m]);
+}
+
 function currentLevels(toy) {
   let out;
   if (toy.mode === 'pattern') {
@@ -468,8 +475,11 @@ function currentLevels(toy) {
     const len = patternLength(p);
     const n = toy.motors;
     const strength = toy.running && toy.strengthOn ? toy.pStrength : 0;
+    const on = patternMotors(toy);   // the motors ticked under "Motors"; the rest stay still
     out = Array.from({ length: n }, (_, m) => {
-      const shift = toy.offset && n > 1 && !p.tracks ? Math.floor((len * m) / n) : 0;
+      const k = on.indexOf(m);
+      if (k < 0) return 0;
+      const shift = toy.offset && on.length > 1 && !p.tracks ? Math.floor((len * k) / on.length) : 0;
       return patternValue(p, m, Math.floor(toy.phase) + shift) * strength;
     });
   } else {
@@ -775,6 +785,8 @@ function buildToyCard(toy) {
     recSave: $('.rec-save', el),
     recName: $('.rec-name', el),
     patternSel: $('.pattern', el),
+    pmotors: $('.pmotors', el),
+    pmotorBtns: $('.pmotor-btns', el),
     pdelete: $('.pdelete', el),
     prename: $('.prename', el),
     prenameRow: $('.prename-row', el),
@@ -1284,6 +1296,28 @@ function renderMinPowers(toy) {
   }));
 }
 
+// Pattern mode: one button per motor ("Vibe 1", "Thrust"…) choosing which motors the pattern drives.
+// Works for built-ins, drawn patterns and recordings; saved per motor and synced. Hidden on one-motor toys.
+function renderPatternMotors(toy) {
+  const { ui } = toy;
+  ui.pmotors.hidden = toy.motors < 2;
+  ui.pmotorBtns.replaceChildren(...Array.from({ length: toy.motors }, (_, m) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = `pmotor type-${toy.motorTypes[m]}`;
+    btn.textContent = motorTitle(toy, m);
+    btn.setAttribute('aria-pressed', String(toy.patMotors[m]));
+    btn.addEventListener('click', () => {
+      toy.patMotors[m] = !toy.patMotors[m];
+      saveToySettings(toy);
+      renderPatternMotors(toy);
+      ui.offset.closest('label').hidden = patternMotors(toy).length < 2 || !!findPattern(toy.patternId).tracks;
+      if (!patternMotors(toy).length) say(`No motors chosen for ${shownName(toy)}'s pattern. Tap a motor under Motors to drive it.`);
+    });
+    return btn;
+  }));
+}
+
 function refreshPatternToggles(toy) {
   const { ui } = toy;
   for (const [row, btn, on] of [[ui.strengthRow, ui.strengthBtn, toy.strengthOn], [ui.speedRow, ui.speedBtn, toy.speedOn]]) {
@@ -1302,7 +1336,7 @@ function syncToyUI(toy) {
   ui.rec.hidden = noMotors || toy.mode !== 'manual';   // Record lives in the mode row now
   ui.pattern.hidden = noMotors || toy.mode !== 'pattern';
   const p = findPattern(toy.patternId);
-  ui.offset.closest('label').hidden = toy.motors < 2 || !!p.tracks;
+  ui.offset.closest('label').hidden = patternMotors(toy).length < 2 || !!p.tracks;
   fillPatternSelect(ui.patternSel, toy);
   refreshPatternButtons(toy);
   renderSliders(toy);
@@ -1310,6 +1344,7 @@ function syncToyUI(toy) {
   refreshRecUI(toy);
   refreshRunUI(toy);
   refreshPatternToggles(toy);
+  renderPatternMotors(toy);
   drawPreview(toy);
 }
 
@@ -1497,7 +1532,7 @@ function liveToys() { return [...toys.values()].filter((t) => t.connected); }
 function typeActive(toy, type) {
   const ms = motorsOfFn(toy, type);
   if (!toy.connected || !toy.running || !ms.length) return false;
-  if (toy.mode === 'pattern') return true;
+  if (toy.mode === 'pattern') return ms.some((m) => toy.patMotors[m]);
   return ms.some((m) => toy.enabled[toy.linked ? 0 : m] && effectiveLevel(toy, m) > 0);
 }
 // A linked toy needs separate sliders to run only some of its motors.
@@ -1538,7 +1573,12 @@ function groupMotorsOff(type) {
   for (const toy of liveToys()) {
     const ms = motorsOfFn(toy, type);
     if (!ms.length || !toy.running) continue;
-    if (toy.mode === 'pattern') { setRunning(toy, false); continue; }   // a pattern drives all motors together
+    if (toy.mode === 'pattern') {   // drop that function's motors from the pattern; stop if none are left
+      ms.forEach((m) => { toy.patMotors[m] = false; });
+      if (!patternMotors(toy).length) setRunning(toy, false);
+      refreshToyCard(toy);
+      continue;
+    }
     separateIfMixed(toy, ms);
     if (toy.linked) toy.enabled.fill(false); else ms.forEach((m) => { toy.enabled[m] = false; });
     if (!toy.enabled.slice(0, toy.motors).some(Boolean)) toy.running = false;
@@ -1935,7 +1975,7 @@ function merge3(base, local, remote, mergeItem) {
 // second window) that had only moved a slider send back its old padlocks, limits and minimums with the slider, so
 // padlocks flipped on their own (seen in the sync repo 2026-11-22). A setting missing on one side (an older copy of
 // the app) counts as unchanged, never as "turned off".
-const PER_MOTOR = new Set(['levels', 'limits', 'limitLocks', 'minLocks', 'minPowers', 'motorTypes']);
+const PER_MOTOR = new Set(['levels', 'limits', 'limitLocks', 'minLocks', 'minPowers', 'motorTypes', 'patMotors']);
 const pick3 = (b, l, r) => {
   const sl = stable(l), sr = stable(r);
   return sl === sr || sr === stable(b) ? l : sl === stable(b) ? r : l;   // both changed: this device wins
@@ -2125,6 +2165,7 @@ function applySavedSettings(toy, s) {
   toy.limits = readLimits(s);
   toy.limitLocks = readLimitLocks(s);
   toy.minLocks = readMinLocks(s);
+  toy.patMotors = readPatMotors(s);
   toy.linked = s.linked ?? true;
   if (!toy.connected) toy.levels = Array.from({ length: 4 }, (_, i) => s.levels?.[i] ?? 0);
   toy.hasHeat = s.hasHeat ?? false;
