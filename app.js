@@ -701,6 +701,7 @@ function forgetToy(toy) {
   store.set('toydeck.toys', toySettings);
   recordings = recordings.filter((r) => r.toyKey !== toy.key);
   saveRecordings();
+  if (fullToy === toy) leaveFullScreen();
   toy.ui.el.remove();
   $('#empty').hidden = toys.size > 0;
   updateCount();
@@ -765,6 +766,41 @@ function setCollapsed(toy, collapsed) {
   ui.hint.textContent = collapsed ? 'Tap to open controls' : '';
 }
 
+// Full screen: one toy card fills the screen; the same button (or Escape, or the phone's Back) brings it back.
+// A history entry is pushed so Android's Back leaves full screen instead of closing the app.
+let fullToy = null;
+function setFullScreen(toy, on) {
+  const { ui } = toy;
+  if (!ui) return;
+  if (on) {
+    if (fullToy && fullToy !== toy) setFullScreen(fullToy, false);
+    toy.collapsedBeforeFull = toy.collapsed;
+    setCollapsed(toy, false);
+    if (!history.state?.toydeckFull) history.pushState({ toydeckFull: true }, '');
+  }
+  ui.el.classList.toggle('fullscreen', on);
+  document.body.classList.toggle('has-fullscreen', on);
+  ui.full.setAttribute('aria-pressed', String(on));
+  ui.full.title = on ? 'Back to normal size' : 'Full screen';
+  ui.full.setAttribute('aria-label', ui.full.title);
+  ui.fullStop.hidden = !on;
+  fullToy = on ? toy : null;
+  if (on) ui.el.scrollTop = 0;
+  else {
+    setCollapsed(toy, toy.collapsedBeforeFull ?? toy.collapsed);
+    if (ui.el.isConnected) ui.el.scrollIntoView({ block: 'nearest' });
+  }
+}
+function leaveFullScreen() {
+  if (!fullToy) return;
+  if (history.state?.toydeckFull) history.back();   // popstate does the rest
+  else setFullScreen(fullToy, false);
+}
+addEventListener('popstate', () => { if (fullToy && !history.state?.toydeckFull) setFullScreen(fullToy, false); });
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && fullToy && !e.target.closest?.('input:not([type="range"]), select, textarea')) leaveFullScreen();
+});
+
 function buildToyCard(toy) {
   const el = tpl.content.firstElementChild.cloneNode(true);
   const ui = {
@@ -817,8 +853,12 @@ function buildToyCard(toy) {
     strengthBtn: $('.pstrength-toggle', el),
     speedRow: $('.speed-row', el),
     speedBtn: $('.pspeed-toggle', el),
+    full: $('.full-btn', el),
+    fullStop: $('.full-stop', el),
   };
   toy.ui = ui;
+  ui.full.addEventListener('click', () => (fullToy === toy ? leaveFullScreen() : setFullScreen(toy, true)));
+  ui.fullStop.addEventListener('click', () => stopAll());
   ui.run.addEventListener('click', () => setRunning(toy, !toy.running));
   ui.strengthBtn.addEventListener('click', () => { toy.strengthOn = !toy.strengthOn; refreshPatternToggles(toy); });
   ui.speedBtn.addEventListener('click', () => { toy.speedOn = !toy.speedOn; refreshPatternToggles(toy); });
@@ -848,7 +888,7 @@ function buildToyCard(toy) {
   ui.pic.addEventListener('error', () => {
     if (!ui.pic.src.endsWith(FALLBACK_PIC)) { ui.pic.src = FALLBACK_PIC; ui.el.classList.add('no-pic'); }
   });
-  ui.head.addEventListener('click', () => setCollapsed(toy, !toy.collapsed));
+  ui.head.addEventListener('click', () => { if (fullToy !== toy) setCollapsed(toy, !toy.collapsed); });
   const group = `mode-${toy.key}`;
   ui.radios.forEach((r) => {
     r.name = group;
@@ -2139,6 +2179,7 @@ function applyMerged(m, rename) {
     for (const toy of [...toys.values()]) {
       if (toy.key in m.toys || toy.connected) continue;   // forgotten on the other device; a connected toy stays
       toys.delete(toy.key);
+      if (fullToy === toy) leaveFullScreen();
       toy.ui?.el.remove();
     }
     customPatterns = toList(m.patterns, customPatterns);

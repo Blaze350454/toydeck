@@ -248,6 +248,34 @@ button.toy-head:focus-visible { outline: 2px solid var(--accent); outline-offset
   .toy-pic-box, .chev { transition: none; }
 }
 
+/* Full screen: one toy card fills the screen (its own STOP ALL, since the panel is hidden behind it) */
+.toy-top { display: flex; align-items: center; gap: 0.5rem; }
+.toy-top .toy-head { flex: 1; min-inline-size: 0; }
+.full-btn { flex: none; padding: 0.4rem; display: grid; place-items: center; }
+.full-btn svg { inline-size: 1.3rem; block-size: 1.3rem; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+.full-btn .shrink, .full-btn[aria-pressed="true"] .grow { display: none; }
+.full-btn[aria-pressed="true"] .shrink { display: block; }
+.full-btn[aria-pressed="true"] { background: color-mix(in srgb, var(--accent) 22%, var(--card)); border-color: var(--accent); }
+.full-stop { flex: none; }
+.card.toy.fullscreen {
+  position: fixed; inset: 0; z-index: 20;
+  border: none; border-radius: 0; opacity: 1;
+  overflow-y: auto; overscroll-behavior: contain;
+  grid-template-columns: min(100%, 900px); justify-content: center;
+  padding: max(1rem, env(safe-area-inset-top, 0px)) max(1rem, env(safe-area-inset-right, 0px))
+           max(1.5rem, env(safe-area-inset-bottom, 0px)) max(1rem, env(safe-area-inset-left, 0px));
+}
+.card.toy.fullscreen .chev { display: none; }
+.card.toy.fullscreen .toy-pic-box { inline-size: 96px; block-size: 104px; }
+.card.toy.fullscreen button.toy-head { cursor: default; }
+body.has-fullscreen { overflow: hidden; }
+/* Narrow phones, full screen: picture + name on one line, then the shrink button and STOP ALL */
+@media (max-width: 480px) {
+  .card.toy.fullscreen .toy-top { flex-wrap: wrap; row-gap: 0.5rem; }
+  .card.toy.fullscreen .toy-top .toy-head { flex-basis: 100%; }
+  .card.toy.fullscreen .full-stop { flex: 1; }
+}
+
 .preview { inline-size: 100%; block-size: 48px; border-radius: 8px; background: var(--track); }
 
 details.settings { border-top: 1px solid var(--line); padding-top: 0.5rem; }
