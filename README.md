@@ -94,9 +94,21 @@ Opens **minimized**, like the toy cards: tap **All toys** to open its controls, 
   - **Turn off on this device** stops syncing but keeps everything that's already here.
 - **Back up / Restore:** saves your toys, patterns and recordings to a file and loads them on another device.
 
+## Run in background
+**Run in background: On** (in the All toys panel, on by default) keeps your toys going while you do something else: watch a
+movie, use another app, lock the phone, or minimize ToyDeck on a PC. Patterns keep their speed.
+
+- **On a phone**, while a toy is running, a **ToyDeck** media notification appears (it plays silence, so it makes no sound).
+  It keeps Android from closing ToyDeck in the background, and its **Pause** button is **STOP ALL**, so you can stop
+  everything from the notification shade or the lock screen without opening the app.
+- If another app starts playing sound (a movie), that notification may pause. Your toys keep going; the next time you tap
+  **Start**, it comes back.
+- For the best chance of staying alive on Android: Settings → Apps → Chrome (or ToyDeck) → Battery → **Unrestricted**.
+- **Off:** phones and tablets stop the toys when you leave ToyDeck (the old behaviour). Tap **Start** when you're back.
+- Remembered on this device only.
+
 ## On a phone
-- The screen stays on while toys are connected.
-- If you switch apps or lock the phone, ToyDeck **stops the toys** (Android pauses the app, and a toy would otherwise keep running with nothing to stop it). Tap **Start** when you're back.
+- The screen stays on while toys are connected and ToyDeck is on screen. You can still lock it yourself.
 
 ## Privacy
 Everything stays on your device, unless you turn on **Sync devices**: then your toys' setup, patterns and recordings are also kept in your own private GitHub repo, and nowhere else. There are no ToyDeck accounts, no ToyDeck servers and no tracking. This site is just the app's files.

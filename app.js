@@ -139,6 +139,11 @@ const groupLevel = (fn) => groupLevels[fn] ?? 0.5;
 let overrideOn = store.get('toydeck.overrideOn', false) === true;
 // Panel off: the All toys panel has no effect on any toy (no override, no master level, no group switches).
 let panelOn = store.get('toydeck.panelOn', true) !== false;
+// Run in background (this device only): toys keep going while ToyDeck is hidden. Off = old behaviour,
+// phones stop the toys when you switch apps.
+let bgRun = store.get('toydeck.bgRun', true) !== false;
+// Phone media notification that keeps ToyDeck alive in the background (see "phone behaviour").
+const keeper = { audio: null, blocked: false, wantPaused: false };
 const panelOverrides = () => panelOn && overrideOn;
 let groupSig = '';                                // which function rows the panel currently shows
 
@@ -521,7 +526,17 @@ function tick() {
     }
   }
 }
-setInterval(tick, TICK_MS);
+// The loop runs on a worker's timer. A hidden or minimized page slows its own timers to once a second
+// (and later once a minute), which stalls patterns; a worker's timer keeps its pace in the background.
+(function startTicking() {
+  try {
+    const src = `setInterval(() => postMessage(0), ${TICK_MS});`;
+    const worker = new Worker(URL.createObjectURL(new Blob([src], { type: 'text/javascript' })));
+    worker.onmessage = () => tick();
+    return;
+  } catch { /* no workers: fall back to the page's own timer */ }
+  setInterval(tick, TICK_MS);
+})();
 
 // ---------- recording (per toy) ----------
 function startRecording(toy) {
@@ -601,6 +616,7 @@ function refreshRecUI(toy) {
 function setRunning(toy, on) {
   toy.running = on;
   refreshRunUI(toy);
+  if (on) { keeper.blocked = false; updateKeeper(); }   // a tap on Start may bring the phone notification back
 }
 function refreshRunUI(toy) {
   const btn = toy.ui?.run;
@@ -1428,8 +1444,8 @@ function updateCount() {
 }
 
 // ---------- phone behaviour ----------
-// Keep the screen on while toys are connected: a sleeping phone pauses the page,
-// and a toy would keep running its last command with nothing to stop it.
+// Keep the screen on while toys are connected and ToyDeck is on screen. Locking the phone or switching
+// apps is fine with Run in background on (see below).
 let wakeLock = null;
 async function updateWakeLock() {
   if (!('wakeLock' in navigator)) return;
@@ -1444,12 +1460,12 @@ async function updateWakeLock() {
     wakeLock = null;
   }
 }
-// On phones/tablets the page is frozen in the background, so stop the toys before that happens.
+// Run in background Off: on phones/tablets, stop the toys when ToyDeck leaves the screen.
 const isTouchDevice = matchMedia('(pointer: coarse)').matches;
 let stoppedInBackground = false;
 document.addEventListener('visibilitychange', () => {
   const connected = [...toys.values()].some((t) => t.connected);
-  if (document.visibilityState === 'hidden' && isTouchDevice && connected) {
+  if (document.visibilityState === 'hidden' && isTouchDevice && connected && !bgRun) {
     for (const toy of toys.values()) stopToy(toy);
     stoppedInBackground = true;
   } else if (document.visibilityState === 'visible' && stoppedInBackground) {
@@ -1457,7 +1473,83 @@ document.addEventListener('visibilitychange', () => {
     say('Toys were stopped while ToyDeck was in the background. Tap Start to carry on.');
   }
   updateWakeLock();
+  updateKeeper();
 });
+
+function setBgRun(on) {
+  bgRun = on;
+  store.set('toydeck.bgRun', on);
+  const btn = $('#bg-run');
+  btn.textContent = `Run in background: ${on ? 'On' : 'Off'}`;
+  btn.setAttribute('aria-pressed', String(on));
+  updateKeeper();
+}
+$('#bg-run').addEventListener('click', () => {
+  setBgRun(!bgRun);
+  say(bgRun
+    ? 'Toys keep running when you switch apps or lock the screen. STOP ALL is also in the phone\'s notification.'
+    : 'Phones and tablets stop the toys when you leave ToyDeck.');
+});
+setBgRun(bgRun);
+
+// Phones: while a toy is doing something and Run in background is on, play silent audio. Android then
+// shows a "ToyDeck" media notification, which keeps Chrome alive in the background; its Pause/Stop
+// button is STOP ALL. Another app taking the sound (a movie) pauses it; the toys keep going, and the
+// next Start brings it back. Never restarted on its own, so it never pauses the other app.
+function toysActive() {
+  return [...toys.values()].some((t) => t.connected && (t.running || t.heat || t.suck > 0 || extrasOn(t).length));
+}
+function silentWavUrl(seconds, rate = 8000) {
+  const n = seconds * rate;   // 8-bit mono: one byte per sample, 128 = silence
+  const v = new DataView(new ArrayBuffer(44 + n));
+  const str = (at, s) => [...s].forEach((c, i) => v.setUint8(at + i, c.charCodeAt(0)));
+  str(0, 'RIFF'); v.setUint32(4, 36 + n, true); str(8, 'WAVE'); str(12, 'fmt ');
+  v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, rate, true); v.setUint32(28, rate, true); v.setUint16(32, 1, true); v.setUint16(34, 8, true);
+  str(36, 'data'); v.setUint32(40, n, true);
+  for (let i = 0; i < n; i++) v.setUint8(44 + i, 128);
+  return URL.createObjectURL(new Blob([v], { type: 'audio/wav' }));
+}
+function keeperAudio() {
+  if (keeper.audio) return keeper.audio;
+  const a = new Audio(silentWavUrl(8));   // over 5 s, or Android shows no notification
+  a.loop = true;
+  a.addEventListener('pause', () => {
+    if (!keeper.wantPaused) keeper.blocked = true;   // paused by Android or another app: leave it
+    keeper.wantPaused = false;
+  });
+  const ms = navigator.mediaSession;
+  const stopFromNotification = () => { stopAll(); updateKeeper(); };
+  for (const action of ['pause', 'stop']) {
+    try { ms.setActionHandler(action, stopFromNotification); } catch { /* action not supported */ }
+  }
+  try { ms.setActionHandler('play', () => updateKeeper()); } catch { /* not supported */ }
+  keeper.audio = a;
+  return a;
+}
+function updateKeeper() {
+  if (!isTouchDevice || !('mediaSession' in navigator)) return;
+  const want = bgRun && toysActive();
+  if (want && !keeper.blocked) {
+    const a = keeperAudio();
+    const n = [...toys.values()].filter((t) => t.connected && t.running).length;
+    const artist = n ? `${n} toy${n === 1 ? '' : 's'} running · Pause = STOP ALL` : 'Running · Pause = STOP ALL';
+    if (navigator.mediaSession.metadata?.artist !== artist) {
+      navigator.mediaSession.metadata = new MediaMetadata({
+        title: 'ToyDeck', artist, artwork: [{ src: 'icons/icon-192.png', sizes: '192x192', type: 'image/png' }],
+      });
+    }
+    if (a.paused) {
+      keeper.wantPaused = false;
+      a.play().then(() => { navigator.mediaSession.playbackState = 'playing'; }).catch(() => {});
+    }
+  } else if (keeper.audio && !keeper.audio.paused) {
+    keeper.wantPaused = true;
+    keeper.audio.pause();
+    navigator.mediaSession.playbackState = 'none';
+  }
+}
+setInterval(updateKeeper, 1000);
 
 function drawPreview(toy) {
   const c = toy.ui.preview;
