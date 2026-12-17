@@ -84,6 +84,17 @@
       </div>
     </section>
 
+    <!-- Groups: toys tied together, one section per kind of motor (user, 2026-12-16) -->
+    <section id="tgroups-area" class="tgroups-area" aria-labelledby="tgroups-h" hidden>
+      <div class="row space wrap tg-bar">
+        <h2 id="tgroups-h">Groups</h2>
+        <button id="add-group" type="button">+ New group</button>
+      </div>
+      <p id="tg-empty" class="hint">Tie toys together so their motors move as one. Each group has a section per kind of motor
+        (Vibe, Thrust, Wiggle…), each with its own level or pattern.</p>
+      <div id="tgroups" class="toys tgroups"></div>
+    </section>
+
     <section id="toys" class="toys" aria-label="Connected toys">
       <p id="empty" class="empty">Tap <strong>+ Add toy</strong>, turn your toy on, and pick it from the list.
         Repeat for each toy. ToyDeck remembers them for next time.</p>
@@ -100,6 +111,7 @@
           <span class="toy-status">
             <span class="badge"></span>
             <span class="running" hidden>Running</span>
+            <span class="group-tag" hidden></span>
             <span class="battery" hidden></span>
           </span>
           <span class="toy-hint"></span>
@@ -116,6 +128,10 @@
       </div>
 
       <div class="toy-body">
+      <div class="in-group-note" hidden>
+        <p>In group <strong class="in-group-name"></strong>: the group drives this toy's motors.</p>
+        <button type="button" class="ghost leave-group">Leave group</button>
+      </div>
       <div class="row space mode-row">
         <div class="seg" role="radiogroup" aria-label="Mode">
           <label><input type="radio" value="manual" checked> Manual</label>

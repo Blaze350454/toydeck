@@ -144,6 +144,12 @@ let panelOn = store.get('toydeck.panelOn', true) !== false;
 let bgRun = store.get('toydeck.bgRun', true) !== false;
 // Phone media notification that keeps ToyDeck alive in the background (see "phone behaviour").
 const keeper = { audio: null, blocked: false, wantPaused: false };
+// Groups: toys tied together. Each kind of motor (Vibe, Thrust, Wiggle...) has one section that drives that kind
+// on every toy in the group, by its own level or pattern. Saved and synced:
+//   { id, name, members: [toyKey], sections: { vibe: { on, mode: 'manual'|'pattern', level, patternId, strength, speed } } }
+// A toy is in one group at a time. Running, pattern position and the card are this device only (tgRun).
+let toyGroups = store.get('toydeck.groups', []);
+const tgRun = new Map();   // group id -> { running, phase: { vibe: 0 }, collapsed, ui, sig }
 const panelOverrides = () => panelOn && overrideOn;
 let groupSig = '';                                // which function rows the panel currently shows
 
@@ -475,7 +481,10 @@ function patternMotors(toy) {
 
 function currentLevels(toy) {
   let out;
-  if (toy.mode === 'pattern') {
+  const g = groupOf(toy);
+  if (g) {
+    out = groupMotorLevels(toy, g);   // in a group: its sections drive every motor
+  } else if (toy.mode === 'pattern') {
     const p = findPattern(toy.patternId);
     const len = patternLength(p);
     const n = toy.motors;
@@ -508,6 +517,7 @@ function tick() {
   const now = performance.now();
   const dt = now - lastTick;
   lastTick = now;
+  advanceGroups(dt);
   for (const toy of toys.values()) {
     // Speed Off freezes the pattern on its current step.
     if (toy.mode === 'pattern' && toy.running && toy.speedOn) {
@@ -623,7 +633,7 @@ function refreshRunUI(toy) {
   if (!btn) return;
   btn.textContent = toy.running ? 'Stop' : 'Start';
   btn.setAttribute('aria-pressed', String(toy.running));
-  toy.ui.running.hidden = !toy.running || toy.motors === 0;
+  toy.ui.running.hidden = !toyRunning(toy) || toy.motors === 0;
 }
 // Full stop (STOP ALL, leaving the app): motors, suction and heat.
 function stopToy(toy) {
@@ -647,7 +657,9 @@ function stopToy(toy) {
 }
 function extrasOn(toy) { return Object.keys(EXTRAS).filter((k) => toy.extraOn[k]); }
 function stopAll() {
+  for (const g of toyGroups) groupRun(g).running = false;
   for (const toy of toys.values()) stopToy(toy);
+  refreshGroupCards();
   say('All toys stopped.');
 }
 // Best effort: stop everything if the page is closed.
@@ -717,6 +729,10 @@ function forgetToy(toy) {
   store.set('toydeck.toys', toySettings);
   recordings = recordings.filter((r) => r.toyKey !== toy.key);
   saveRecordings();
+  if (toyGroups.some((g) => g.members.includes(toy.key))) {
+    for (const g of toyGroups) g.members = g.members.filter((k) => k !== toy.key);
+    saveGroups();
+  }
   if (fullToy === toy) leaveFullScreen();
   toy.ui.el.remove();
   $('#empty').hidden = toys.size > 0;
@@ -827,6 +843,9 @@ function buildToyCard(toy) {
     pic: $('.toy-pic', el),
     hint: $('.toy-hint', el),
     running: $('.running', el),
+    groupTag: $('.group-tag', el),
+    groupNote: $('.in-group-note', el),
+    groupName: $('.in-group-name', el),
     name: $('.toy-name', el),
     badge: $('.badge', el),
     radios: el.querySelectorAll('.seg input'),
@@ -987,6 +1006,10 @@ function buildToyCard(toy) {
   });
   ui.connect.addEventListener('click', () => connectSaved(toy));
   ui.disconnect.addEventListener('click', () => disconnectToy(toy));
+  $('.leave-group', el).addEventListener('click', () => {
+    const g = groupOf(toy);
+    if (g) { setMember(g, toy, false); say(`${shownName(toy)} left ${g.name}. It's stopped; tap Start to run it on its own.`); }
+  });
   const forgetBtn = $('.forget', el);
   forgetBtn.addEventListener('click', () => confirmTap(forgetBtn, 'Tap again — also deletes its recordings', () => forgetToy(toy)));
   $('#empty').hidden = true;
@@ -1388,7 +1411,12 @@ function refreshPatternToggles(toy) {
 function syncToyUI(toy) {
   const { ui } = toy;
   ui.radios.forEach((r) => { r.checked = r.value === toy.mode; });
-  const noMotors = toy.motors === 0;   // e.g. a suction-only toy: just its feature controls
+  const g = groupOf(toy);
+  ui.groupNote.hidden = !g;
+  ui.groupName.textContent = g?.name ?? '';
+  ui.groupTag.hidden = !g;
+  ui.groupTag.textContent = g ? `Group: ${g.name}` : '';
+  const noMotors = toy.motors === 0 || !!g;   // no motors (suction-only toy) or in a group: just its feature controls
   $('.mode-row', ui.el).hidden = noMotors;
   ui.manual.hidden = noMotors || toy.mode !== 'manual';
   ui.rec.hidden = noMotors || toy.mode !== 'manual';   // Record lives in the mode row now
@@ -1498,7 +1526,7 @@ setBgRun(bgRun);
 // button is STOP ALL. Another app taking the sound (a movie) pauses it; the toys keep going, and the
 // next Start brings it back. Never restarted on its own, so it never pauses the other app.
 function toysActive() {
-  return [...toys.values()].some((t) => t.connected && (t.running || t.heat || t.suck > 0 || extrasOn(t).length));
+  return [...toys.values()].some((t) => t.connected && (toyRunning(t) || t.heat || t.suck > 0 || extrasOn(t).length));
 }
 function silentWavUrl(seconds, rate = 8000) {
   const n = seconds * rate;   // 8-bit mono: one byte per sample, 128 = silence
@@ -1533,7 +1561,7 @@ function updateKeeper() {
   const want = bgRun && toysActive();
   if (want && !keeper.blocked) {
     const a = keeperAudio();
-    const n = [...toys.values()].filter((t) => t.connected && t.running).length;
+    const n = [...toys.values()].filter((t) => t.connected && toyRunning(t)).length;
     const artist = n ? `${n} toy${n === 1 ? '' : 's'} running · Pause = STOP ALL` : 'Running · Pause = STOP ALL';
     if (navigator.mediaSession.metadata?.artist !== artist) {
       navigator.mediaSession.metadata = new MediaMetadata({
@@ -1606,6 +1634,10 @@ function refreshPatternButtons(toy) {
 }
 function refreshPatternSelects() {
   fillPatternSelect($('#all-pattern'));
+  for (const g of toyGroups) {   // group sections list the shared patterns too: rebuild them on the next refresh
+    const run = tgRun.get(g.id);
+    if (run?.ui) { run.sig = ''; fillPatternSelect(run.ui.allSel); run.ui.allSel.options[0].text = 'Manual (slider)'; }
+  }
   for (const toy of toys.values()) {
     if (!toy.ui) continue;
     fillPatternSelect(toy.ui.patternSel, toy);
@@ -1663,6 +1695,8 @@ function motorsOfType(toy, type) {
   return Array.from({ length: toy.motors }, (_, m) => m).filter((m) => toy.motorTypes[m] === type);
 }
 function liveToys() { return [...toys.values()].filter((t) => t.connected); }
+// Connected toys that aren't in a group: the panel's motor rows only change these.
+function freeToys() { return liveToys().filter((t) => !groupOf(t)); }
 function typeActive(toy, type) {
   const ms = motorsOfFn(toy, type);
   if (!toy.connected || !toy.running || !ms.length) return false;
@@ -1682,7 +1716,7 @@ function refreshToyCard(toy) {
 
 function groupMotorsOn(type) {
   if (!panelOn) return;
-  for (const toy of liveToys()) {
+  for (const toy of freeToys()) {
     const ms = motorsOfFn(toy, type);
     if (!ms.length) continue;
     if (toy.rec) finishRecording(toy);
@@ -1704,7 +1738,7 @@ function groupMotorsOn(type) {
 }
 function groupMotorsOff(type) {
   if (!panelOn) return;
-  for (const toy of liveToys()) {
+  for (const toy of freeToys()) {
     const ms = motorsOfFn(toy, type);
     if (!ms.length || !toy.running) continue;
     if (toy.mode === 'pattern') {   // drop that function's motors from the pattern; stop if none are left
@@ -1723,7 +1757,7 @@ function groupMotorsOff(type) {
 function groupMotorsLevel(type, level) {
   if (!panelOn) return;
   groupLevels[type] = level;
-  const active = liveToys().some((t) => typeActive(t, type) && t.mode === 'manual');
+  const active = freeToys().some((t) => typeActive(t, type) && t.mode === 'manual');
   if (!active && level > 0) groupMotorsOn(type);   // moving the slider switches it on, like a toy's slider
   for (const toy of toys.values()) if (toy.ui && motorsOfFn(toy, type).length) renderSliders(toy);
 }
@@ -1812,7 +1846,7 @@ function buildGroupRow(fn, fns) {
     const input = $('input', row);
     input.addEventListener('input', () => { $('output', row).value = `${input.value}%`; groupMotorsLevel(fn, input.value / 100); });
     $('.group-toggle', row).addEventListener('click', () => {
-      if (liveToys().some((t) => typeActive(t, fn))) groupMotorsOff(fn); else groupMotorsOn(fn);
+      if (freeToys().some((t) => typeActive(t, fn))) groupMotorsOff(fn); else groupMotorsOn(fn);
       refreshGroups();
     });
   } else if (fn.startsWith('suck')) {
@@ -1856,9 +1890,10 @@ function refreshGroups() {
   const live = liveToys();
   for (const row of box.children) {
     const fn = row.dataset.fn;
-    const have = live.filter((t) => hasFunction(t, fn));
+    const have = live.filter((t) => hasFunction(t, fn) && !(isMotorFn(fn) && groupOf(t)));   // grouped toys' motors belong to their group
     const count = $('.group-count', row);
-    const text = have.length ? `· ${have.length} toy${have.length > 1 ? 's' : ''}` : '· none connected';
+    const grouped = !have.length && live.some((t) => hasFunction(t, fn) && groupOf(t));
+    const text = have.length ? `· ${have.length} toy${have.length > 1 ? 's' : ''}` : grouped ? '· all in groups' : '· none connected';
     if (count.textContent !== text) count.textContent = text;
     row.querySelectorAll('.group-toggle, .levels button, input').forEach((c) => { c.disabled = !have.length || !panelOn; });
     if (isMotorFn(fn)) row.classList.toggle('own-levels', !overrideOn);   // Override off: hide the panel slider
@@ -1890,7 +1925,7 @@ $('#apply-all').addEventListener('click', () => {
   const id = $('#all-pattern').value;
   if (id === '__manual') {   // every toy back to its sliders, stopped (like switching mode on a card)
     for (const toy of toys.values()) {
-      if (toy.motors === 0 || toy.mode === 'manual') continue;
+      if (toy.motors === 0 || toy.mode === 'manual' || groupOf(toy)) continue;
       if (toy.rec) finishRecording(toy);
       toy.mode = 'manual'; toy.phase = 0; toy.running = false; syncToyUI(toy);
     }
@@ -1898,13 +1933,18 @@ $('#apply-all').addEventListener('click', () => {
     return;
   }
   for (const toy of toys.values()) {
-    if (toy.motors === 0) continue;
+    if (toy.motors === 0 || groupOf(toy)) continue;   // a group plays its own sections
     if (toy.rec) finishRecording(toy);
     toy.mode = 'pattern'; toy.patternId = id; toy.phase = 0; toy.running = true; syncToyUI(toy);
   }
-  say(`Playing “${findPattern(id).name}” on all toys.`);
+  say(`Playing “${findPattern(id).name}” on all toys${toyGroups.some((g) => g.members.length) ? ' (not on toys in a group)' : ''}.`);
 });
-$('#sync-all').addEventListener('click', () => { if (!panelOn) return; for (const toy of toys.values()) toy.phase = 0; say('Patterns synced.'); });
+$('#sync-all').addEventListener('click', () => {
+  if (!panelOn) return;
+  for (const toy of toys.values()) toy.phase = 0;
+  for (const g of toyGroups) groupRun(g).phase = {};
+  say('Patterns synced.');
+});
 $('#connect-all').addEventListener('click', async () => {
   const waiting = [...toys.values()].filter((t) => !t.connected);
   const withDevice = waiting.filter((t) => t.device);
@@ -1921,9 +1961,344 @@ document.addEventListener('keydown', (e) => {
 $('#all-pattern').dataset.value = 'wave';
 fillPatternSelect($('#all-pattern'));
 
+// ---------- groups: toys tied together ----------
+// One section per kind of motor among the members. Manual = a level slider (the toy's own [ ] limits still apply);
+// a pattern = that pattern at a strength and speed. Patterns here are the shared ones (built-in and drawn); a
+// recording belongs to one toy, so it isn't offered. Master level still applies; STOP ALL stops groups too.
+const SECTION_DEFAULT = { on: true, mode: 'manual', level: 0.3, patternId: 'wave', strength: 0.7, speed: 1 };
+function groupOf(toy) { return toyGroups.find((g) => g.members.includes(toy.key)) ?? null; }
+function groupRun(g) {
+  let r = tgRun.get(g.id);
+  if (!r) { r = { running: false, phase: {}, collapsed: true, ui: null, sig: '' }; tgRun.set(g.id, r); }
+  return r;
+}
+function toyRunning(toy) { const g = groupOf(toy); return g ? groupRun(g).running : toy.running; }
+function saveGroups() { store.set('toydeck.groups', toyGroups); }
+function section(g, type) { return { ...SECTION_DEFAULT, ...(g.sections?.[type] ?? {}) }; }
+function setSection(g, type, changes, save = true) {
+  g.sections = { ...g.sections, [type]: { ...section(g, type), ...changes } };
+  if (save) saveGroups();
+}
+// Motor kinds the members have, in the usual order (Vibe, Thrust, Wiggle, Flipper, Suction).
+function groupTypes(g) {
+  const have = new Set();
+  for (const key of g.members) {
+    const t = toys.get(key);
+    if (t) for (let m = 0; m < t.motors; m++) have.add(t.motorTypes[m]);
+  }
+  return Object.keys(MOTOR_TYPES).filter((k) => have.has(k));
+}
+function sectionLevel(g, type) {
+  const run = groupRun(g);
+  const s = section(g, type);
+  if (!run.running || !s.on) return 0;
+  if (s.mode === 'manual') return s.level;
+  return patternValue(findPattern(s.patternId), 0, Math.floor(run.phase[type] ?? 0)) * s.strength;
+}
+function groupMotorLevels(toy, g) {
+  return Array.from({ length: toy.motors }, (_, m) => {
+    const type = toy.motorTypes[m];
+    const v = sectionLevel(g, type);
+    return v > 0 && section(g, type).mode === 'manual' ? limitLevel(toy, toy.linked ? 0 : m, v) : v;
+  });
+}
+function advanceGroups(dt) {
+  for (const g of toyGroups) {
+    const run = groupRun(g);
+    if (!run.running) continue;
+    for (const type of groupTypes(g)) {
+      const s = section(g, type);
+      if (!s.on || s.mode !== 'pattern') continue;
+      const p = findPattern(s.patternId);
+      run.phase[type] = ((run.phase[type] ?? 0) + (dt * s.speed) / p.stepMs) % patternLength(p);
+    }
+  }
+}
+
+function setGroupRunning(g, on) {
+  const run = groupRun(g);
+  run.running = on;
+  if (on) {
+    keeper.blocked = false;   // a tap on Start may bring the phone notification back
+    updateKeeper();
+    const members = g.members.map((k) => toys.get(k)).filter(Boolean);
+    if (!members.length) say(`Add toys to ${g.name} first.`);
+    else if (!members.some((t) => t.connected)) say(`None of ${g.name}'s toys is connected yet. They join in as they connect.`);
+  }
+  for (const k of g.members) { const t = toys.get(k); if (t) refreshRunUI(t); }
+  refreshGroupCards();
+}
+// One group at a time: joining a group takes the toy out of any other. Joining or leaving stops the toy itself.
+function setMember(g, toy, on) {
+  if (toy.rec) finishRecording(toy);
+  toy.running = false;
+  for (const other of toyGroups) {
+    if (other.members.includes(toy.key) && (other !== g || !on)) other.members = other.members.filter((k) => k !== toy.key);
+  }
+  if (on && !g.members.includes(toy.key)) g.members.push(toy.key);
+  saveGroups();
+  for (const t of toys.values()) if (t.ui) syncToyUI(t);
+  refreshGroupCards();
+  renderGroups();
+}
+function addGroup() {
+  let n = toyGroups.length + 1;
+  while (toyGroups.some((g) => g.name === `Group ${n}`)) n++;
+  const g = { id: `g${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, name: `Group ${n}`, members: [], sections: {} };
+  toyGroups.push(g);
+  groupRun(g).collapsed = false;   // a new group opens, ready for toys
+  saveGroups();
+  renderGroupCards();
+  groupRun(g).ui?.el.scrollIntoView({ block: 'nearest' });
+}
+function deleteGroup(g) {
+  groupRun(g).running = false;
+  toyGroups = toyGroups.filter((x) => x !== g);
+  tgRun.delete(g.id);
+  saveGroups();
+  for (const t of toys.values()) if (t.ui) syncToyUI(t);
+  renderGroupCards();
+  renderGroups();
+  say(`Deleted ${g.name}. Its toys are on their own again (stopped).`);
+}
+
+function fillSectionSelect(sel, s) {
+  sel.dataset.value = s.mode === 'manual' ? '__manual' : s.patternId;
+  fillPatternSelect(sel);
+  sel.options[0].text = 'Manual (slider)';
+}
+function buildGroupCard(g) {
+  const run = groupRun(g);
+  const el = document.createElement('article');
+  el.className = 'card tgroup';
+  el.innerHTML = `
+    <div class="toy-top">
+      <button type="button" class="toy-head tg-head" aria-expanded="true">
+        <span class="tg-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></svg></span>
+        <span class="toy-title">
+          <span class="toy-name"></span>
+          <span class="toy-status"><span class="badge tg-count"></span><span class="running" hidden>Running</span></span>
+          <span class="toy-hint"></span>
+        </span>
+        <span class="chev" aria-hidden="true"></span>
+      </button>
+      <button type="button" class="run tg-run" aria-pressed="false">Start</button>
+    </div>
+    <div class="toy-body">
+      <div class="tg-members-box">
+        <span class="tg-label">Toys in this group</span>
+        <div class="tg-members" role="group" aria-label="Toys in this group"></div>
+        <p class="hint">Tap a toy to tie it in or take it out. A toy is in one group at a time, and the group drives its motors.</p>
+      </div>
+      <div class="row wrap tg-all">
+        <label class="inline">All sections <select class="tg-all-pattern"></select></label>
+        <button type="button" class="tg-apply" title="Put every section on this">Set all</button>
+        <button type="button" class="tg-sync" title="Restart every section's pattern together">Sync</button>
+      </div>
+      <div class="tg-sections"></div>
+      <div class="row wrap tg-foot">
+        <button type="button" class="ghost tg-rename">Rename</button>
+        <button type="button" class="ghost tg-delete">Delete group</button>
+      </div>
+      <div class="prename-row row wrap" hidden>
+        <label class="inline">New name <input class="tg-rename-input" maxlength="30"></label>
+        <button type="button" class="primary tg-rename-save">Save</button>
+        <button type="button" class="ghost tg-rename-cancel">Cancel</button>
+      </div>
+    </div>`;
+  const ui = {
+    el, head: $('.tg-head', el), body: $('.toy-body', el), name: $('.toy-name', el), count: $('.tg-count', el),
+    running: $('.running', el), hint: $('.toy-hint', el), run: $('.tg-run', el), members: $('.tg-members', el),
+    all: $('.tg-all', el), allSel: $('.tg-all-pattern', el), sections: $('.tg-sections', el),
+    renameRow: $('.prename-row', el), renameInput: $('.tg-rename-input', el),
+  };
+  run.ui = ui;
+  run.sig = '';
+  ui.name.textContent = g.name;
+  ui.head.addEventListener('click', () => setGroupCollapsed(g, !run.collapsed));
+  ui.run.addEventListener('click', () => setGroupRunning(g, !run.running));
+  ui.allSel.dataset.value = 'wave';
+  fillPatternSelect(ui.allSel);
+  ui.allSel.options[0].text = 'Manual (slider)';
+  ui.allSel.addEventListener('change', () => { ui.allSel.dataset.value = ui.allSel.value; });
+  $('.tg-apply', el).addEventListener('click', () => {
+    const id = ui.allSel.value;
+    for (const type of groupTypes(g)) setSection(g, type, id === '__manual' ? { mode: 'manual' } : { mode: 'pattern', patternId: id }, false);
+    run.phase = {};
+    saveGroups();
+    renderSections(g);
+    say(id === '__manual' ? `${g.name}: every section on its slider.` : `${g.name}: every section playing “${findPattern(id).name}”.`);
+  });
+  $('.tg-sync', el).addEventListener('click', () => { run.phase = {}; say(`${g.name}: patterns synced.`); });
+  const closeRename = () => { ui.renameRow.hidden = true; };
+  const doRename = () => {
+    const name = ui.renameInput.value.trim();
+    if (!name) { ui.renameInput.focus(); return; }
+    g.name = name;
+    saveGroups();
+    ui.name.textContent = name;
+    closeRename();
+    for (const t of toys.values()) if (t.ui) syncToyUI(t);
+    run.sig = '';
+    refreshGroupCards();
+  };
+  $('.tg-rename', el).addEventListener('click', () => {
+    ui.renameRow.hidden = false;
+    ui.renameInput.value = g.name;
+    ui.renameInput.focus();
+    ui.renameInput.select();
+  });
+  $('.tg-rename-save', el).addEventListener('click', doRename);
+  $('.tg-rename-cancel', el).addEventListener('click', closeRename);
+  ui.renameInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); doRename(); }
+    if (e.key === 'Escape') closeRename();
+  });
+  const del = $('.tg-delete', el);
+  del.addEventListener('click', () => confirmTap(del, 'Tap again to delete', () => deleteGroup(g)));
+  setGroupCollapsed(g, run.collapsed);
+  return el;
+}
+function setGroupCollapsed(g, collapsed) {
+  const run = groupRun(g);
+  run.collapsed = collapsed;
+  const { ui } = run;
+  if (!ui) return;
+  ui.el.classList.toggle('collapsed', collapsed);
+  ui.body.hidden = collapsed;
+  ui.head.setAttribute('aria-expanded', String(!collapsed));
+  ui.head.title = collapsed ? `Open ${g.name}` : `Minimize ${g.name}`;
+  ui.hint.textContent = collapsed ? 'Tap to open controls' : '';
+}
+function renderMembers(g) {
+  const { ui } = groupRun(g);
+  const all = byName([...toys.values()].map((t) => ({ toy: t, name: shownName(t) }))).map((x) => x.toy);
+  ui.members.replaceChildren(...all.map((t) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'tg-member';
+    const other = groupOf(t);
+    b.setAttribute('aria-pressed', String(other === g));
+    b.textContent = shownName(t);
+    if (other && other !== g) {
+      const note = document.createElement('small');
+      note.textContent = ` · in ${other.name}`;
+      b.append(note);
+    }
+    b.title = other === g ? `Take ${shownName(t)} out of ${g.name}` : `Tie ${shownName(t)} into ${g.name}`;
+    b.addEventListener('click', () => {
+      const join = groupOf(t) !== g;
+      setMember(g, t, join);
+      say(join ? `${shownName(t)} is in ${g.name}${other && other !== g ? ` (moved from ${other.name})` : ''}.` : `${shownName(t)} left ${g.name} (stopped).`);
+    });
+    return b;
+  }));
+  if (!all.length) ui.members.innerHTML = '<span class="muted">Add a toy first.</span>';
+}
+function renderSections(g) {
+  const { ui } = groupRun(g);
+  const types = groupTypes(g);
+  ui.all.hidden = types.length < 2;
+  if (!types.length) {
+    ui.sections.innerHTML = '<p class="hint">Tie in some toys: you get a section for each kind of motor they have (Vibe, Thrust, Wiggle…).</p>';
+    return;
+  }
+  ui.sections.replaceChildren(...types.map((type) => buildSection(g, type)));
+}
+function buildSection(g, type) {
+  const s = section(g, type);
+  const name = MOTOR_TYPES[type];
+  const row = document.createElement('div');
+  row.className = `tg-section type-${type}`;
+  row.dataset.type = type;
+  const pct = (v) => `${Math.round(v * 100)}%`;
+  row.innerHTML = `
+    <div class="tg-sec-head">
+      <span class="tg-sec-name">${name} <small class="muted tg-sec-count"></small></span>
+      <select class="tg-sec-pattern" aria-label="${name}: Manual or a pattern"></select>
+      <button type="button" class="motor-toggle tg-sec-on" aria-label="${name} on or off"></button>
+    </div>
+    <label class="slider-label tg-level"><span>Level <output>${pct(s.level)}</output></span>
+      <input type="range" min="0" max="100" value="${Math.round(s.level * 100)}" aria-label="${name} level"></label>
+    <div class="tg-pat-sliders">
+      <label class="slider-label"><span>Strength <output class="tg-str-out">${pct(s.strength)}</output></span>
+        <input class="tg-str" type="range" min="0" max="100" value="${Math.round(s.strength * 100)}" aria-label="${name} strength"></label>
+      <label class="slider-label"><span>Speed <output class="tg-spd-out">${s.speed.toFixed(1)}×</output></span>
+        <input class="tg-spd" type="range" min="25" max="300" value="${Math.round(s.speed * 100)}" aria-label="${name} speed"></label>
+    </div>`;
+  const sel = $('.tg-sec-pattern', row);
+  fillSectionSelect(sel, s);
+  const onBtn = $('.tg-sec-on', row);
+  const show = () => {
+    const cur = section(g, type);
+    row.classList.toggle('off', !cur.on);
+    onBtn.textContent = cur.on ? 'On' : 'Off';
+    onBtn.setAttribute('aria-pressed', String(cur.on));
+    $('.tg-level', row).hidden = cur.mode !== 'manual';
+    $('.tg-pat-sliders', row).hidden = cur.mode !== 'pattern';
+  };
+  sel.addEventListener('change', () => {
+    setSection(g, type, sel.value === '__manual' ? { mode: 'manual' } : { mode: 'pattern', patternId: sel.value });
+    groupRun(g).phase[type] = 0;
+    show();
+  });
+  onBtn.addEventListener('click', () => { setSection(g, type, { on: !section(g, type).on }); show(); });
+  // Sliders change the group at once; the setting is saved (and synced) when you let go.
+  const slider = (input, out, key, toValue, fmt) => {
+    input.addEventListener('input', () => { setSection(g, type, { [key]: toValue(+input.value) }, false); out.value = fmt(toValue(+input.value)); });
+    input.addEventListener('change', () => saveGroups());
+  };
+  slider($('.tg-level input', row), $('.tg-level output', row), 'level', (v) => v / 100, pct);
+  slider($('.tg-str', row), $('.tg-str-out', row), 'strength', (v) => v / 100, pct);
+  slider($('.tg-spd', row), $('.tg-spd-out', row), 'speed', (v) => v / 100, (v) => `${v.toFixed(1)}×`);
+  show();
+  return row;
+}
+// Rebuild every group card (groups added, deleted or synced in).
+function renderGroupCards() {
+  const box = $('#tgroups');
+  box.replaceChildren(...toyGroups.map(buildGroupCard));
+  refreshGroupCards();
+}
+// Cheap; also runs every 250 ms. Rebuilds a card's toy buttons and sections only when something they show changed.
+function refreshGroupCards() {
+  const area = $('#tgroups-area');
+  area.hidden = toys.size === 0 && !toyGroups.length;
+  $('#tg-empty').hidden = toyGroups.length > 0;
+  for (const g of toyGroups) {
+    const run = groupRun(g);
+    const { ui } = run;
+    if (!ui) continue;
+    const sig = stable([g.name, g.members, groupTypes(g), [...toys.values()].map((t) => [t.key, shownName(t), groupOf(t)?.id])]);
+    if (sig !== run.sig) {
+      run.sig = sig;
+      ui.name.textContent = g.name;
+      renderMembers(g);
+      renderSections(g);
+    }
+    const members = g.members.map((k) => toys.get(k)).filter(Boolean);
+    const live = members.filter((t) => t.connected).length;
+    const count = members.length ? `${members.length} toy${members.length > 1 ? 's' : ''} · ${live} connected` : 'No toys yet';
+    if (ui.count.textContent !== count) ui.count.textContent = count;
+    ui.count.className = `badge tg-count ${live ? 'on' : ''}`;
+    ui.running.hidden = !run.running;
+    ui.run.textContent = run.running ? 'Stop' : 'Start';
+    ui.run.setAttribute('aria-pressed', String(run.running));
+    for (const row of ui.sections.querySelectorAll('.tg-section')) {
+      const type = row.dataset.type;
+      let motors = 0;
+      for (const t of members) for (let m = 0; m < t.motors; m++) if (t.motorTypes[m] === type) motors++;
+      const text = `· ${motors} motor${motors === 1 ? '' : 's'}`;
+      const c = $('.tg-sec-count', row);
+      if (c.textContent !== text) c.textContent = text;
+    }
+  }
+}
+$('#add-group').addEventListener('click', addGroup);
+
 // ---------- backup / restore (move settings between PC and phone) ----------
 $('#backup').addEventListener('click', () => {
-  const data = { app: 'ToyDeck', version: 1, saved: new Date().toISOString(), toys: toySettings, patterns: customPatterns, recordings };
+  const data = { app: 'ToyDeck', version: 1, saved: new Date().toISOString(), toys: toySettings, patterns: customPatterns, recordings, groups: toyGroups };
   const blob = new Blob([JSON.stringify(data)], { type: 'application/json' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
@@ -1945,7 +2320,11 @@ $('#restore-file').addEventListener('change', async (e) => {
   const mergeById = (mine, theirs) => [...mine.filter((p) => !theirs.some((t) => t.id === p.id)), ...theirs];
   customPatterns = mergeById(customPatterns, data.patterns ?? []);
   recordings = mergeById(recordings, data.recordings ?? []);
-  const ok = store.set('toydeck.toys', toySettings) && store.set('toydeck.patterns', customPatterns) && store.set('toydeck.recordings', recordings);
+  const restored = byId(mergeById(toyGroups, data.groups ?? []));
+  oneGroupEach(restored, data.groups ?? [], new Set(Object.keys(toySettings)));   // the backup's memberships win
+  toyGroups = toList(restored, toyGroups);
+  const ok = store.set('toydeck.toys', toySettings) && store.set('toydeck.patterns', customPatterns) && store.set('toydeck.recordings', recordings)
+    && store.set('toydeck.groups', toyGroups);
   if (!ok) { say('Not enough browser storage to restore everything.', true); return; }
   for (const [key, saved] of Object.entries(toySettings)) {
     if (toys.has(key)) continue;
@@ -1954,8 +2333,11 @@ $('#restore-file').addEventListener('change', async (e) => {
     buildToyCard(toy);
   }
   refreshPatternSelects();
+  renderGroupCards();
+  for (const toy of toys.values()) if (toy.ui) syncToyUI(toy);
   updateCount();
-  say(`Restored ${Object.keys(data.toys ?? {}).length} toys, ${(data.patterns ?? []).length} patterns and ${(data.recordings ?? []).length} recordings. Tap Connect on each toy.`, true);
+  const ng = (data.groups ?? []).length;
+  say(`Restored ${Object.keys(data.toys ?? {}).length} toys, ${(data.patterns ?? []).length} patterns, ${(data.recordings ?? []).length} recordings${ng ? ` and ${ng} group${ng > 1 ? 's' : ''}` : ''}. Tap Connect on each toy.`, true);
 });
 
 // ---------- pattern editor (shared patterns) ----------
@@ -2078,8 +2460,8 @@ $('#patterns-btn').addEventListener('click', openEditor);
 // per device: the same toy added on two devices is merged into one by name (the smaller key wins, on both devices).
 // Nothing from the other device changes what a running toy is doing: a connected toy keeps its own slider levels,
 // a running toy whose setup changed is stopped, and Override / panel On/Off are not synced.
-const SYNC_SECTIONS = { toys: 'toys.json', patterns: 'patterns.json', recordings: 'recordings.json' };
-const SYNCED_KEYS = new Set(['toydeck.toys', 'toydeck.patterns', 'toydeck.recordings']);
+const SYNC_SECTIONS = { toys: 'toys.json', patterns: 'patterns.json', recordings: 'recordings.json', groups: 'groups.json' };
+const SYNCED_KEYS = new Set(['toydeck.toys', 'toydeck.patterns', 'toydeck.recordings', 'toydeck.groups']);
 const sync = {
   cfg: store.get('toydeck.syncConfig', null),   // { repo, token } — this device only, never in backups
   base: store.get('toydeck.syncBase', null),    // last merged copy, per section
@@ -2124,6 +2506,31 @@ function mergeToy(base, local, remote) {
     else out[k] = pick3(b, l, r);
   }
   return out;
+}
+// Groups merge setting by setting too, and each section (Vibe, Thrust...) per setting, so moving one slider on the
+// phone never sends back an old pattern choice or membership from the PC.
+function mergeGroup(base, local, remote) {
+  const out = mergeToy(base, local, remote);
+  if (local.sections && remote.sections) {
+    const b = base.sections ?? {};
+    out.sections = {};
+    for (const t of new Set([...Object.keys(local.sections), ...Object.keys(remote.sections)])) {
+      const l = local.sections[t], r = remote.sections[t];
+      out.sections[t] = l && r ? mergeToy(b[t] ?? {}, l, r) : (l ?? r);
+    }
+  }
+  return out;
+}
+// A toy is in one group at a time. After a merge (or a restore) a toy in two groups stays in the one this device had
+// it in, else the first; toys that no longer exist leave their group.
+function oneGroupEach(map, prefer, toyKeys) {
+  const owner = {};
+  for (const g of prefer) if (g.id in map) for (const k of g.members) owner[k] ??= g.id;
+  for (const id of Object.keys(map).sort()) for (const k of map[id].members ?? []) owner[k] ??= id;
+  for (const [id, g] of Object.entries(map)) {
+    const members = (g.members ?? []).filter((k) => owner[k] === id && (!toyKeys || toyKeys.has(k)));
+    if (stable(members) !== stable(g.members)) map[id] = { ...g, members };
+  }
 }
 // Same toy added separately on two devices -> one entry. Two toys with one name added on the SAME device are two toys.
 function dedupeToys(merged, local, remote) {
@@ -2197,8 +2604,8 @@ async function syncOnce() {
     sync.repoOk = true;
   }
   const rev = sync.rev;
-  const base = sync.base ?? { toys: {}, patterns: {}, recordings: {} };
-  const local = { toys: { ...toySettings }, patterns: byId(customPatterns), recordings: byId(recordings) };
+  const base = { toys: {}, patterns: {}, recordings: {}, groups: {}, ...sync.base };   // groups.json is newer than the rest
+  const local = { toys: { ...toySettings }, patterns: byId(customPatterns), recordings: byId(recordings), groups: byId(toyGroups) };
   const remote = {}, sha = {};
   for (const [name, file] of Object.entries(SYNC_SECTIONS)) {
     const got = await readRemote(file);
@@ -2207,11 +2614,16 @@ async function syncOnce() {
     remote[name] = got.data ?? base[name];
   }
   const merged = {};
-  for (const name of Object.keys(SYNC_SECTIONS)) merged[name] = merge3(base[name], local[name], remote[name], name === 'toys' ? mergeToy : null);
+  const mergers = { toys: mergeToy, groups: mergeGroup };
+  for (const name of Object.keys(SYNC_SECTIONS)) merged[name] = merge3(base[name], local[name], remote[name], mergers[name]);
   const rename = dedupeToys(merged.toys, local.toys, remote.toys);
   for (const r of Object.values(merged.recordings)) {
     if (rename[r.toyKey]) merged.recordings[r.id] = { ...r, toyKey: rename[r.toyKey] };
   }
+  for (const g of Object.values(merged.groups)) {
+    if (g.members?.some((k) => rename[k])) merged.groups[g.id] = { ...g, members: [...new Set(g.members.map((k) => rename[k] ?? k))] };
+  }
+  oneGroupEach(merged.groups, toyGroups, new Set(Object.keys(merged.toys)));
   for (const [name, file] of Object.entries(SYNC_SECTIONS)) {
     if (!sha[name] || stable(merged[name]) !== stable(remote[name])) await writeRemote(file, merged[name], sha[name]);
   }
@@ -2277,12 +2689,17 @@ function applyMerged(m, rename) {
     }
     customPatterns = toList(m.patterns, customPatterns);
     recordings = toList(m.recordings, recordings);
+    toyGroups = toList(m.groups ?? {}, toyGroups);
+    for (const id of [...tgRun.keys()]) if (!toyGroups.some((g) => g.id === id)) tgRun.delete(id);   // deleted there
     store.set('toydeck.toys', toySettings);
     store.set('toydeck.patterns', customPatterns);
     store.set('toydeck.recordings', recordings);
+    store.set('toydeck.groups', toyGroups);
     for (const toy of toys.values()) if (findPattern(toy.patternId).id !== toy.patternId) toy.patternId = BUILTIN[0].id;   // deleted there
     refreshPatternSelects();
     renderGroups();
+    renderGroupCards();
+    for (const toy of toys.values()) if (toy.ui) syncToyUI(toy);
     $('#empty').hidden = toys.size > 0;
     updateCount();
   } finally {
@@ -2393,6 +2810,8 @@ for (const [key, saved] of Object.entries(toySettings)) {
   buildToyCard(toy);
 }
 updateCount();
+renderGroupCards();   // after the toys exist (and after the sync helpers it uses are defined)
+setInterval(refreshGroupCards, 250);
 startSync();
 
 if (!('bluetooth' in navigator)) {

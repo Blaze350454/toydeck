@@ -429,3 +429,43 @@ dialog::backdrop { background: #0008; }
 .pmotor-btns { display: flex; flex-wrap: wrap; gap: 0.4rem; }
 .pmotor { font-weight: 700; border-color: var(--type, var(--accent)); color: var(--muted, inherit); text-decoration: line-through; opacity: 0.75; }
 .pmotor[aria-pressed="true"] { background: var(--type, var(--accent)); border-color: var(--type, var(--accent)); color: #fff; text-decoration: none; opacity: 1; }
+
+/* Groups: toys tied together (between the All toys panel and the toy cards) */
+.tgroups-area { display: grid; gap: 0.6rem; }
+.tg-bar h2 { font-size: 1.05rem; }
+.tgroups:empty { display: none; }
+.tg-icon { flex: none; display: grid; place-items: center; inline-size: 44px; block-size: 44px; border-radius: 10px;
+  background: color-mix(in srgb, var(--accent) 16%, var(--card)); color: var(--accent); }
+.tg-icon svg { inline-size: 24px; block-size: 24px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; }
+.tgroup .toy-top { display: flex; align-items: center; gap: 0.6rem; }
+.tgroup .toy-top .toy-head { flex: 1; min-inline-size: 0; }
+.tgroup button.run { min-inline-size: 5.5rem; }
+.tg-members-box { display: grid; gap: 0.4rem; }
+.tg-label { font-size: 0.9rem; font-weight: 600; }
+.tg-members { display: flex; flex-wrap: wrap; gap: 0.35rem; }
+.tg-member { padding: 0.35rem 0.75rem; border-radius: 999px; font-weight: 600; }
+.tg-member small { font-weight: 400; color: var(--muted); }
+.tg-member[aria-pressed="true"] { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
+.tg-sections { display: grid; gap: 0.6rem; }
+.tg-section { display: grid; gap: 0.4rem; padding: 0.6rem 0.7rem; border-radius: 10px;
+  border-inline-start: 4px solid var(--type, var(--accent)); background: color-mix(in srgb, var(--type, var(--accent)) 7%, var(--card)); }
+.tg-sec-head { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 0.5rem; }
+.tg-sec-name { font-weight: 700; white-space: nowrap; }
+.tg-sec-name small { font-weight: 400; font-size: 0.8rem; }
+.tg-sec-pattern { min-inline-size: 0; inline-size: 100%; }
+.tg-section .motor-toggle { min-inline-size: 3.6rem; }
+.tg-pat-sliders { display: grid; gap: 0.25rem; }
+.tg-section.off input[type="range"], .tg-section.off select { opacity: 0.45; }
+.tg-section.off output { text-decoration: line-through; }
+.tg-foot { justify-content: flex-end; }
+.group-tag {
+  font-size: 0.75rem; font-weight: 700; padding: 0.15rem 0.55rem; border-radius: 999px; white-space: nowrap;
+  background: color-mix(in srgb, var(--accent) 20%, var(--card)); color: var(--accent);
+}
+.in-group-note { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem;
+  padding: 0.6rem 0.75rem; border-radius: 10px; background: color-mix(in srgb, var(--accent) 12%, var(--card)); }
+.in-group-note p { margin: 0; font-size: 0.9rem; }
+@media (max-width: 420px) {
+  .tg-sec-head { grid-template-columns: 1fr auto; }
+  .tg-sec-pattern { grid-column: 1 / -1; grid-row: 2; }
+}

@@ -91,8 +91,33 @@ Opens **minimized**, like the toy cards: tap **All toys** to open its controls, 
     heat/suction/extras), plus Override and the panel's On/Off. Nothing from the other device changes a running toy; if
     you change a running toy's motors on the other device, it stops here and asks you to press Start.
   - Forgetting a toy on one device forgets it on the other too (unless it's connected there).
+  - **Groups** sync too (their toys, names and every section's settings). Whether a group is running doesn't.
   - **Turn off on this device** stops syncing but keeps everything that's already here.
-- **Back up / Restore:** saves your toys, patterns and recordings to a file and loads them on another device.
+- **Back up / Restore:** saves your toys, patterns, recordings and groups to a file and loads them on another device.
+
+## Groups
+Tie toys together so their motors move as one. **Groups** sits between the All toys panel and your toy cards.
+
+1. Tap **+ New group**. It opens, ready for toys.
+2. Under **Toys in this group**, tap each toy to tie it in (tap again to take it out). A toy is in **one group at a time**:
+   tapping a toy that's in another group moves it here.
+3. The group gets one **section for each kind of motor** its toys have: **Vibe**, **Thrust**, **Wiggle**, **Flipper**,
+   **Suction**. A section drives that kind of motor on **every** toy in the group (a toy with two vibe motors: both).
+4. Each section has its own choice: **Manual (slider)** = a **Level** slider, or any pattern (built-in or one you drew) with
+   its own **Strength** and **Speed**. **On / Off** switches just that section.
+5. Tap the green **Start** at the top of the group. **Stop** stops the whole group.
+
+- **All sections → Set all** puts every section on the same pattern (or back on their sliders). **Sync** restarts every
+  section's pattern from the beginning, so they line up.
+- On each toy in a group, the card says **In group …** and hides its own Manual/Pattern controls, because the group drives
+  its motors. Heat, suction levels and the extras still work on the card. **Leave group** takes it out (stopped).
+  A minimized card shows a blue **Group: …** tag.
+- Your toy's own **[ ] limits** still apply to a section's Level slider, and so do its minimum powers. The **Master level**
+  applies to groups too.
+- **STOP ALL** (and Space) stops every group as well. The All toys panel's motor rows and **Play on all** leave toys in a
+  group alone.
+- **Rename** and **Delete group** are at the bottom of the group. Deleting a group leaves its toys on their own, stopped.
+- Recordings aren't offered in a group, because a recording belongs to one toy.
 
 ## Run in background
 **Run in background: On** (in the All toys panel, on by default) keeps your toys going while you do something else: watch a
