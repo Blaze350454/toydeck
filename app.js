@@ -210,7 +210,7 @@ function makeToy(key, saved = {}) {
     linked: saved.linked ?? true,
     mode: 'manual',
     patternId: 'wave',
-    pStrength: 0.7,
+    pStrength: 1,   // 100%: a pattern's top step = the toy's own top (its ] limit)
     pSpeed: 1,
     offset: false,
     phase: 0,
@@ -496,7 +496,8 @@ function currentLevels(toy) {
       const k = on.indexOf(m);
       if (k < 0) return 0;
       const shift = toy.offset && on.length > 1 && !p.tracks ? Math.floor((len * k) / on.length) : 0;
-      return patternValue(p, m, Math.floor(toy.phase) + shift) * strength;
+      const v = patternValue(p, m, Math.floor(toy.phase) + shift) * strength;
+      return v > 0 ? limitLevel(toy, toy.linked ? 0 : m, v) : 0;   // the toy's [ ] limits hold for patterns too
     });
   } else {
     out = manualLevels(toy);
@@ -1969,7 +1970,7 @@ fillPatternSelect($('#all-pattern'));
 // One section per kind of motor among the members. Manual = a level slider (the toy's own [ ] limits still apply);
 // a pattern = that pattern at a strength and speed. Patterns here are the shared ones (built-in and drawn); a
 // recording belongs to one toy, so it isn't offered. Master level still applies; STOP ALL stops groups too.
-const SECTION_DEFAULT = { on: true, mode: 'manual', level: 0.3, patternId: 'wave', strength: 0.7, speed: 1 };
+const SECTION_DEFAULT = { on: true, mode: 'manual', level: 0.3, patternId: 'wave', strength: 1, speed: 1 };
 function groupOf(toy) { return toyGroups.find((g) => g.members.includes(toy.key)) ?? null; }
 function groupRun(g) {
   let r = tgRun.get(g.id);
@@ -2003,7 +2004,7 @@ function groupMotorLevels(toy, g) {
   return Array.from({ length: toy.motors }, (_, m) => {
     const type = toy.motorTypes[m];
     const v = sectionLevel(g, type);
-    return v > 0 && section(g, type).mode === 'manual' ? limitLevel(toy, toy.linked ? 0 : m, v) : v;
+    return v > 0 ? limitLevel(toy, toy.linked ? 0 : m, v) : 0;   // each toy's [ ] limits, for sliders and patterns alike
   });
 }
 function advanceGroups(dt) {
