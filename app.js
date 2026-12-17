@@ -210,7 +210,7 @@ function makeToy(key, saved = {}) {
     linked: saved.linked ?? true,
     mode: 'manual',
     patternId: 'wave',
-    pStrength: 1,   // 100%: a pattern's top step = the toy's own top (its ] limit)
+    pStrength: 1,   // 100%: a pattern's top step = full power
     pSpeed: 1,
     offset: false,
     phase: 0,
@@ -496,8 +496,7 @@ function currentLevels(toy) {
       const k = on.indexOf(m);
       if (k < 0) return 0;
       const shift = toy.offset && on.length > 1 && !p.tracks ? Math.floor((len * k) / on.length) : 0;
-      const v = patternValue(p, m, Math.floor(toy.phase) + shift) * strength;
-      return v > 0 ? limitLevel(toy, toy.linked ? 0 : m, v) : 0;   // the toy's [ ] limits hold for patterns too
+      return patternValue(p, m, Math.floor(toy.phase) + shift) * strength;
     });
   } else {
     out = manualLevels(toy);
@@ -1967,7 +1966,7 @@ $('#all-pattern').dataset.value = 'wave';
 fillPatternSelect($('#all-pattern'));
 
 // ---------- groups: toys tied together ----------
-// One section per kind of motor among the members. Manual = a level slider (the toy's own [ ] limits still apply);
+// One section per kind of motor among the members. Manual = a level slider (full range: [ ] limits are card-only);
 // a pattern = that pattern at a strength and speed. Patterns here are the shared ones (built-in and drawn); a
 // recording belongs to one toy, so it isn't offered. Master level still applies; STOP ALL stops groups too.
 const SECTION_DEFAULT = { on: true, mode: 'manual', level: 0.3, patternId: 'wave', strength: 1, speed: 1 };
@@ -2004,7 +2003,7 @@ function groupMotorLevels(toy, g) {
   return Array.from({ length: toy.motors }, (_, m) => {
     const type = toy.motorTypes[m];
     const v = sectionLevel(g, type);
-    return v > 0 ? limitLevel(toy, toy.linked ? 0 : m, v) : 0;   // each toy's [ ] limits, for sliders and patterns alike
+    return v;   // full range: the [ ] limits are only for the toy card's own sliders
   });
 }
 function advanceGroups(dt) {
@@ -2464,7 +2463,7 @@ $('#patterns-btn').addEventListener('click', openEditor);
 // ---------- record a pattern in the editor ----------
 // Record in Edit patterns: you move a Level slider and tap On/Off; it plays live on the toys you pick ("Play on")
 // and becomes the pattern's bars, one bar per 0.1 s. While it records, those toys follow it (over their own
-// controls and groups); Stop hands them back. Their [ ] limits and the Master level still apply.
+// controls and groups); Stop hands them back. Full range (no [ ] limits); min power and the Master level apply.
 const PAT_REC_MAX_MS = 5 * 60 * 1000;
 const live = { on: false, target: 'all', level: 0.5, power: true, rec: null };
 const pr = {
@@ -2480,7 +2479,7 @@ function liveTargets(toy) {
 }
 function liveLevels(toy) {
   const v = live.power ? live.level : 0;
-  return Array.from({ length: toy.motors }, (_, m) => (v > 0 ? limitLevel(toy, toy.linked ? 0 : m, v) : 0));
+  return Array(toy.motors).fill(v);
 }
 function fillPlayOn() {
   const keep = pr.playOn.value || live.target;

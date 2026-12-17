@@ -36,12 +36,12 @@ The **J-** that every JoyHub toy name starts with is left off on screen (J-Phant
 | **Manual / Pattern** | Choose how the toy is driven. Switching always starts **stopped**. |
 | **Start / Stop** | The main switch for that toy. Stop keeps everything where it was; Start carries on. |
 | **Motor sliders + On/Off** | Strength for each motor. On/Off mutes a motor without losing its slider position. Moving a slider switches that motor On. |
-| **[ ] slider limits** | Each motor slider has a **[** at its left end and a **]** at its right. Drag them in to set the lowest and highest level that slider can reach (the part outside is greyed); the slider then can't go past them, so a slip can't overshoot while you play or record. While you hold a bracket a bubble shows **Min N%** / **Max N%**; holding the slider shows its level. **Press and hold** the **padlock** at the right end of the motor's row, after On/Off (orange = unlocked, green = locked), for about half a second to lock its limits (it fills up while you hold; the brackets then can't be moved, the slider still works); hold again to unlock. A quick tap does nothing, so brushing it by accident can't change it. Saved per motor and synced. Patterns, groups and live recording obey them too: a pattern's quiet steps still stay off, but every other step is held between the brackets, so a pattern's 100% is the same as your slider's top. |
+| **[ ] slider limits** | Each motor slider has a **[** at its left end and a **]** at its right. Drag them in to set the lowest and highest level that slider can reach (the part outside is greyed); the slider then can't go past them, so a slip can't overshoot while you play or record. While you hold a bracket a bubble shows **Min N%** / **Max N%**; holding the slider shows its level. **Press and hold** the **padlock** at the right end of the motor's row, after On/Off (orange = unlocked, green = locked), for about half a second to lock its limits (it fills up while you hold; the brackets then can't be moved, the slider still works); hold again to unlock. A quick tap does nothing, so brushing it by accident can't change it. Saved per motor and synced. They only limit this slider: patterns, groups and live recording use the full range up to max (your minimum power still applies to them). |
 | **Same level for all motors** | One slider (and one On/Off) for every motor. Its [ ] set the limits for every motor. |
 | **● Record** (Manual mode, between Manual/Pattern and Start) | Records your slider moves live as a pattern (each motor separately) until you tap **■ Stop rec**, then name and **Save** it. Recordings belong to that toy and appear in its Pattern list marked **●**. Recording starts the toy for you. |
 | **Pattern** list | Built-in patterns, your drawn patterns (★) and this toy's recordings (●); your own are listed A–Z. **Rename** (shown for your own patterns and recordings) changes the selected one's name. **Delete recording** removes a recording (tap twice). |
 | **Motors** (Pattern mode, toys with 2+ motors) | One button per motor (Vibe 1, Vibe 2, Thrust…). Tap to choose which motors the pattern drives: coloured = on, grey and struck through = off and still. Works for built-in patterns, your drawn ones and recordings. Remembered per toy and synced. |
-| **Strength + On/Off** | How strong the pattern plays. Starts at 100% (as strong as the pattern goes, up to your ] limit). Off = toy goes quiet while the pattern keeps its place. |
+| **Strength + On/Off** | How strong the pattern plays. Starts at 100% (a pattern's top step = full power). Off = toy goes quiet while the pattern keeps its place. |
 | **Speed + On/Off** | How fast the pattern plays. Off = the pattern freezes on its current step and holds it. |
 | **Offset motors** | When 2 or more motors are on under **Motors**, those motors take turns instead of moving together. |
 | **Heat** | On/Off (only shown if you tick Heat in Toy settings). |
@@ -77,8 +77,8 @@ Opens **minimized**, like the toy cards: tap **All toys** to open its controls, 
 - **Pattern for all → Play on all:** starts the chosen pattern on every toy. Choose **Manual (no pattern)** and tap **Set all to Manual** to put every toy back on its sliders (stopped), so you drive them yourself. **Sync** restarts all patterns together.
 - **Edit patterns:** make your own patterns. They're shared by all toys and every group section (marked ★).
   - **Record it:** pick where it plays under **Play on** (All toys, a group, or one toy), tap **● Record**, then move
-    **Level** and tap **On / Off** as you like. Those toys follow you live (their [ ] limits and the Master level still
-    apply). **■ Stop** turns it into bars, one every 0.1 s, up to 5 minutes. Touch it up by drawing, name it, **Save pattern**.
+    **Level** and tap **On / Off** as you like. Those toys follow you live, full range up to max (their minimum power and
+    the Master level still apply). **■ Stop** turns it into bars, one every 0.1 s, up to 5 minutes. Touch it up by drawing, name it, **Save pattern**.
     A recording always starts a new pattern, so it never overwrites one you saved. Closing the editor mid-recording throws
     it away; the toys go back to what they were doing.
   - **Draw it:** drag across the bars. Each bar is one step.
@@ -118,8 +118,8 @@ Tie toys together so their motors move as one. **Groups** sits between the All t
 - On each toy in a group, the card says **In group …** and hides its own Manual/Pattern controls, because the group drives
   its motors. Heat, suction levels and the extras still work on the card. **Leave group** takes it out (stopped).
   A minimized card shows a blue **Group: …** tag.
-- Your toy's own **[ ] limits** and minimum powers apply to every section, slider or pattern. A section's Strength starts
-  at 100%; at less than that the pattern plays weaker than the toy's top. The **Master level**
+- Groups use each toy's **minimum power**, and the full range up to max (the [ ] limits are only for the toy card's
+  own sliders). A section's Strength starts at 100%. The **Master level**
   applies to groups too.
 - **STOP ALL** (and Space) stops every group as well. The All toys panel's motor rows and **Play on all** leave toys in a
   group alone.
