@@ -75,7 +75,13 @@ Opens **minimized**, like the toy cards: tap **All toys** to open its controls, 
   - Toys that aren't connected are never changed, so nothing starts by surprise when one connects.
 - **Master level:** scales every toy at once.
 - **Pattern for all → Play on all:** starts the chosen pattern on every toy. Choose **Manual (no pattern)** and tap **Set all to Manual** to put every toy back on its sliders (stopped), so you drive them yourself. **Sync** restarts all patterns together.
-- **Edit patterns:** draw your own patterns (drag across the bars). They're shared by all toys.
+- **Edit patterns:** make your own patterns. They're shared by all toys and every group section (marked ★).
+  - **Record it:** pick where it plays under **Play on** (All toys, a group, or one toy), tap **● Record**, then move
+    **Level** and tap **On / Off** as you like. Those toys follow you live (their [ ] limits and the Master level still
+    apply). **■ Stop** turns it into bars, one every 0.1 s, up to 5 minutes. Touch it up by drawing, name it, **Save pattern**.
+    A recording always starts a new pattern, so it never overwrites one you saved. Closing the editor mid-recording throws
+    it away; the toys go back to what they were doing.
+  - **Draw it:** drag across the bars. Each bar is one step.
 - **Connect saved toys:** reconnects every remembered toy it can.
 - **Sync devices:** keeps your phone and PC the same automatically: toys and their setup, drawn patterns and recordings.
   It goes through your own **private** GitHub repo (`toydeck-sync`). A change on one device shows on the other within

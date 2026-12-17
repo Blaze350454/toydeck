@@ -482,7 +482,9 @@ function patternMotors(toy) {
 function currentLevels(toy) {
   let out;
   const g = groupOf(toy);
-  if (g) {
+  if (liveTargets(toy)) {
+    out = liveLevels(toy);   // recording a pattern in the editor: these toys follow its Level slider
+  } else if (g) {
     out = groupMotorLevels(toy, g);   // in a group: its sections drive every motor
   } else if (toy.mode === 'pattern') {
     const p = findPattern(toy.patternId);
@@ -518,6 +520,7 @@ function tick() {
   const dt = now - lastTick;
   lastTick = now;
   advanceGroups(dt);
+  if (live.rec) capturePatternRec(now);
   for (const toy of toys.values()) {
     // Speed Off freezes the pattern on its current step.
     if (toy.mode === 'pattern' && toy.running && toy.speedOn) {
@@ -657,6 +660,7 @@ function stopToy(toy) {
 }
 function extrasOn(toy) { return Object.keys(EXTRAS).filter((k) => toy.extraOn[k]); }
 function stopAll() {
+  if (live.rec) stopPatternRec();
   for (const g of toyGroups) groupRun(g).running = false;
   for (const toy of toys.values()) stopToy(toy);
   refreshGroupCards();
@@ -1526,7 +1530,7 @@ setBgRun(bgRun);
 // button is STOP ALL. Another app taking the sound (a movie) pauses it; the toys keep going, and the
 // next Start brings it back. Never restarted on its own, so it never pauses the other app.
 function toysActive() {
-  return [...toys.values()].some((t) => t.connected && (toyRunning(t) || t.heat || t.suck > 0 || extrasOn(t).length));
+  return [...toys.values()].some((t) => t.connected && (toyRunning(t) || liveTargets(t) || t.heat || t.suck > 0 || extrasOn(t).length));
 }
 function silentWavUrl(seconds, rate = 8000) {
   const n = seconds * rate;   // 8-bit mono: one byte per sample, 128 = silence
@@ -2350,9 +2354,11 @@ let editing = null; // { id, name, stepMs, steps }
 
 function openEditor() {
   fillEditorSelect();
-  if (customPatterns.length) loadIntoEditor(byName(customPatterns)[0]);
+  if (customPatterns.length) { const first = byName(customPatterns)[0]; loadIntoEditor(first); pd.select.value = first.id; }
   else newPattern();
   pd.msg.textContent = '';
+  fillPlayOn();
+  showLive();
   dlg.showModal();
 }
 function fillEditorSelect() {
@@ -2379,6 +2385,7 @@ function renderEditor() {
   pd.steps.value = String(n);
   if (![...pd.stepMs.options].some((o) => +o.value === editing.stepMs)) pd.stepMs.append(new Option(`${editing.stepMs} ms`, editing.stepMs));
   pd.stepMs.value = String(editing.stepMs);
+  pd.bars.classList.toggle('dense', n > 96);   // long recordings: no gaps, or the bars vanish
   pd.bars.replaceChildren(...editing.steps.map((v) => {
     const d = document.createElement('div');
     d.style.blockSize = `${Math.max(1, v * 100)}%`;
@@ -2452,6 +2459,86 @@ $('#pd-try').addEventListener('click', () => {
   pd.msg.textContent = toys.size ? 'Playing on all toys. Press STOP ALL to stop.' : 'Connect a toy to try it.';
 });
 $('#patterns-btn').addEventListener('click', openEditor);
+
+// ---------- record a pattern in the editor ----------
+// Record in Edit patterns: you move a Level slider and tap On/Off; it plays live on the toys you pick ("Play on")
+// and becomes the pattern's bars, one bar per 0.1 s. While it records, those toys follow it (over their own
+// controls and groups); Stop hands them back. Their [ ] limits and the Master level still apply.
+const PAT_REC_MAX_MS = 5 * 60 * 1000;
+const live = { on: false, target: 'all', level: 0.5, power: true, rec: null };
+const pr = {
+  btn: $('#pd-rec'), playOn: $('#pd-play-on'), time: $('#pd-rec-time'),
+  level: $('#pd-live'), out: $('#pd-live-out'), power: $('#pd-live-on'),
+};
+function liveTargets(toy) {
+  if (!live.on) return false;
+  const t = live.target;
+  if (t === 'all') return true;
+  if (t.startsWith('toy:')) return toy.key === t.slice(4);
+  return groupOf(toy)?.id === t.slice(6);   // 'group:<id>'
+}
+function liveLevels(toy) {
+  const v = live.power ? live.level : 0;
+  return Array.from({ length: toy.motors }, (_, m) => (v > 0 ? limitLevel(toy, toy.linked ? 0 : m, v) : 0));
+}
+function fillPlayOn() {
+  const keep = pr.playOn.value || live.target;
+  const groups = document.createElement('optgroup');
+  groups.label = 'Groups';
+  groups.append(...toyGroups.map((g) => new Option(g.name, `group:${g.id}`)));
+  const list = document.createElement('optgroup');
+  list.label = 'One toy';
+  list.append(...byName([...toys.values()].map((t) => ({ toy: t, name: shownName(t) }))).map((x) => new Option(x.name, `toy:${x.toy.key}`)));
+  pr.playOn.replaceChildren(new Option('All toys', 'all'), ...(toyGroups.length ? [groups] : []), ...(toys.size ? [list] : []));
+  pr.playOn.value = [...pr.playOn.options].some((o) => o.value === keep) ? keep : 'all';
+  live.target = pr.playOn.value;
+}
+function showLive() {
+  pr.out.value = `${Math.round(live.level * 100)}%`;
+  pr.power.textContent = live.power ? 'On' : 'Off';
+  pr.power.setAttribute('aria-pressed', String(live.power));
+  pr.btn.textContent = live.rec ? '■ Stop' : '● Record';
+  pr.btn.classList.toggle('recording', !!live.rec);
+}
+function startPatternRec() {
+  fillPlayOn();
+  const now = performance.now();
+  live.rec = { start: now, last: now, steps: [] };
+  live.on = true;
+  keeper.blocked = false;
+  updateKeeper();
+  const reach = [...toys.values()].filter((t) => t.connected && liveTargets(t)).length;
+  pd.msg.textContent = reach ? `Recording. Playing on ${reach} toy${reach > 1 ? 's' : ''}.` : 'Recording. No toy connected there, so nothing moves.';
+  showLive();
+}
+function capturePatternRec(now) {
+  const rec = live.rec;
+  const n = Math.floor((now - rec.last) / REC_STEP_MS);
+  if (n <= 0 && rec.steps.length) return;
+  rec.last += Math.max(n, 1) * REC_STEP_MS;
+  const v = live.power ? +live.level.toFixed(2) : 0;
+  for (let s = 0; s < Math.max(n, 1); s++) rec.steps.push(v);
+  pr.time.textContent = `${fmtTime(now - rec.start)} recorded`;
+  if (now - rec.start >= PAT_REC_MAX_MS) { stopPatternRec(); pd.msg.textContent = 'Stopped at the 5-minute limit. Name it and tap Save pattern.'; }
+}
+function stopPatternRec(keep = true) {
+  const rec = live.rec;
+  live.rec = null;
+  live.on = false;
+  showLive();
+  if (!rec || !keep) return;
+  if (rec.steps.length < 5) { pd.msg.textContent = 'Too short to keep: record at least half a second.'; pr.time.textContent = ''; return; }
+  // A recording is always a new pattern, so it can't overwrite one you saved.
+  editing = { id: '', name: 'My recording', stepMs: REC_STEP_MS, steps: rec.steps };
+  pd.select.value = '';
+  renderEditor();
+  pd.msg.textContent = `Recorded ${fmtTime(rec.steps.length * REC_STEP_MS)}. Touch it up by drawing if you like, name it and tap Save pattern.`;
+}
+pr.btn.addEventListener('click', () => (live.rec ? stopPatternRec() : startPatternRec()));
+pr.playOn.addEventListener('change', () => { live.target = pr.playOn.value; });
+pr.level.addEventListener('input', () => { live.level = +pr.level.value / 100; showLive(); });
+pr.power.addEventListener('click', () => { live.power = !live.power; showLive(); });
+dlg.addEventListener('close', () => { if (live.rec) stopPatternRec(false); pr.time.textContent = ''; });
 
 // ---------- sync between devices (the user's private GitHub repo) ----------
 // toys.json, patterns.json and recordings.json in the repo, each a map id -> item. Every sync is a three-way merge

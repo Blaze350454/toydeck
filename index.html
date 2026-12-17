@@ -276,7 +276,21 @@
         <button type="button" id="pd-delete" class="ghost">Delete</button>
       </div>
       <label class="inline">Name <input id="pd-name" maxlength="30" required></label>
-      <p class="hint">Drag across the bars to draw your pattern. Each bar is one step.</p>
+      <div class="pd-rec">
+        <div class="row wrap">
+          <button type="button" id="pd-rec" class="rec">● Record</button>
+          <label class="inline">Play on <select id="pd-play-on"></select></label>
+          <span id="pd-rec-time" class="muted" aria-live="polite"></span>
+        </div>
+        <div class="pd-live">
+          <label class="slider-label"><span>Level <output id="pd-live-out">50%</output></span>
+            <input id="pd-live" type="range" min="0" max="100" value="50" aria-label="Recording level"></label>
+          <button type="button" id="pd-live-on" class="motor-toggle" aria-pressed="true">On</button>
+        </div>
+        <p class="hint">Record it: tap ● Record, then move Level and tap On / Off. It plays live on the toys you pick.
+          ■ Stop turns what you did into the bars below (one bar every 0.1 s).</p>
+      </div>
+      <p class="hint">Or draw it: drag across the bars. Each bar is one step.</p>
       <div id="pd-bars" class="bars" role="img" aria-label="Pattern editor"></div>
       <div class="row wrap">
         <label class="inline">Steps
