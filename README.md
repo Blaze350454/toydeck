@@ -27,7 +27,7 @@ playing shows a green **Running** tag; **STOP ALL** still stops it. A toy you've
 again (or press **Back** on the phone, or **Esc** on a PC) to put it back to its normal size. The full-screen view has
 its own red **STOP ALL** button, because the All toys panel is hidden behind it.
 
-Pictures are matched by the toy's Bluetooth name (currently Eudora, Faunus, Flamewing, Petalwish, Phantom, Pinhead, Punch, Rhythmic3, Ringstar, Rosella, Royaleye, Viele and VividWings) and are stored inside the app, so they work offline; other toys show the ToyDeck icon.
+Pictures are matched by the toy's Bluetooth name (currently Eudora, Faunus, Flamewing, Petalwish, Phantom, Pinhead, Punch, Rhythmic3, Ringstar, Rosella, Royaleye, Vibtrefoil, Viele and VividWings) and are stored inside the app, so they work offline; other toys show the ToyDeck icon.
 
 The **J-** that every JoyHub toy name starts with is left off on screen (J-Phantom shows as **Phantom**). Chrome's own Bluetooth list still shows the full name.
 

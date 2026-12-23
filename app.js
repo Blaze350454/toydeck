@@ -849,6 +849,7 @@ const TOY_PICS = {
   jrhythmic3: 'toys/j-rhythmic3.webp',
   jrosella: 'toys/j-rosella.webp',       // J-ROSELLA2 matches by prefix
   jroyaleye: 'toys/j-royaleye.webp',
+  jvibtrefoil: 'toys/j-vibtrefoil.webp',
   jviele: 'toys/j-viele.webp',
   jvividwings: 'toys/j-vividwings.webp',
 };
