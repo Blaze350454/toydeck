@@ -649,6 +649,51 @@ function keepRecording(toy) {
   syncToyUI(toy);
   say(`Saved “${name}” for ${shownName(toy)}. It's selected under Pattern (marked ●) — press Start to play it.`);
 }
+// "Vibe + Thrust", "Vibe 1 + Vibe 2": what a toy's motors are, for the Copy to list.
+const motorSummary = (t) => Array.from({ length: t.motors }, (_, m) => motorTitle(t, m)).join(' + ');
+// A recording's tracks laid onto another toy's motors. Same kind first: the target's 1st Vibe gets the source's
+// 1st Vibe track, its 2nd Vibe the 2nd (or the last one there is). A motor of a kind the source doesn't have
+// follows the source's first motor. Returns the tracks and the target motors that had no match.
+function mapTracks(rec, from, to) {
+  if (rec.tracks.length === 1) return { tracks: [[...rec.tracks[0]]], unmatched: [] };
+  const n = rec.tracks.length;
+  const seen = {};
+  const unmatched = [];
+  const tracks = Array.from({ length: to.motors }, (_, m) => {
+    const type = to.motorTypes[m];
+    const k = (seen[type] = (seen[type] ?? -1) + 1);
+    const same = Array.from({ length: n }, (_, i) => i).filter((i) => from.motorTypes[i] === type);
+    if (!same.length) unmatched.push(m);
+    return [...rec.tracks[same.length ? same[Math.min(k, same.length - 1)] : 0]];
+  });
+  const one = tracks.every((t) => t.every((v, i) => v === tracks[0][i]));
+  return { tracks: one ? [tracks[0]] : tracks, unmatched };
+}
+function copyRecording(rec, from, targets) {
+  if (!rec?.recorded || !targets.length) return;
+  const added = [];
+  const notes = [];
+  targets.forEach((to, i) => {
+    const { tracks, unmatched } = mapTracks(rec, from, to);
+    const taken = new Set(recordings.filter((r) => r.toyKey === to.key).map((r) => r.name));
+    let name = rec.name;
+    for (let c = 2; taken.has(name); c++) name = `${rec.name} (${c})`;
+    added.push({ id: `r${Date.now().toString(36)}${i}`, name, stepMs: rec.stepMs, tracks, toyKey: to.key, recorded: true });
+    if (unmatched.length) {
+      notes.push(`${shownName(to)}'s ${unmatched.map((m) => motorTitle(to, m)).join(' and ')} had no match, so it follows ${motorTitle(from, 0)}`);
+    }
+  });
+  recordings.push(...added);
+  if (!saveRecordings()) {
+    recordings = recordings.filter((r) => !added.includes(r));
+    saveRecordings();
+    say('Not enough browser storage to copy this recording. Delete some old ones first.', true);
+    return;
+  }
+  const where = targets.length === 1 ? shownName(targets[0]) : `${targets.length} toys`;
+  say(`Copied “${rec.name}” to ${where}. It's in their Pattern list marked ●.` +
+    (notes.length ? ` ${notes.join('; ')} (turn it off under Motors if you like).` : ''));
+}
 function discardRecording(toy) {
   toy.recDraft = null;
   toy.ui.recTime.textContent = '';
@@ -901,6 +946,9 @@ function buildToyCard(toy) {
     pmotors: $('.pmotors', el),
     pmotorBtns: $('.pmotor-btns', el),
     pdelete: $('.pdelete', el),
+    pcopy: $('.pcopy', el),
+    pcopyRow: $('.pcopy-row', el),
+    pcopyTo: $('.pcopy-to', el),
     prename: $('.prename', el),
     prenameRow: $('.prename-row', el),
     prenameInput: $('.prename-input', el),
@@ -1012,6 +1060,24 @@ function buildToyCard(toy) {
   ui.prenameInput.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') { e.preventDefault(); doRename(); }
     else if (e.key === 'Escape') { e.preventDefault(); closeRename(); }
+  });
+  // Copy a recording to other toys: each motor gets the track of the same kind (Vibe → Vibe, Thrust → Thrust).
+  ui.pcopy.addEventListener('click', () => {
+    const others = [...toys.values()].filter((t) => t !== toy && t.motors > 0);
+    if (!others.length) { say('Add another toy first, then you can copy recordings to it.'); return; }
+    ui.prenameRow.hidden = true;
+    ui.pcopyTo.replaceChildren(
+      ...(others.length > 1 ? [new Option('All other toys', '__all')] : []),
+      ...others.map((t) => new Option(`${shownName(t)} (${motorSummary(t)})`, t.key)),
+    );
+    ui.pcopyRow.hidden = false;
+  });
+  $('.pcopy-cancel', el).addEventListener('click', () => { ui.pcopyRow.hidden = true; });
+  $('.pcopy-save', el).addEventListener('click', () => {
+    const v = ui.pcopyTo.value;
+    const targets = [...toys.values()].filter((t) => t !== toy && t.motors > 0 && (v === '__all' || t.key === v));
+    ui.pcopyRow.hidden = true;
+    copyRecording(findPattern(toy.patternId), toy, targets);
   });
   ui.pdelete.addEventListener('click', () => confirmTap(ui.pdelete, 'Tap again to delete', () => {
     const p = findPattern(toy.patternId);
@@ -1672,6 +1738,8 @@ function fillPatternSelect(sel, toy = null) {
 function refreshPatternButtons(toy) {
   const p = findPattern(toy.patternId);
   toy.ui.pdelete.hidden = !p.recorded;
+  toy.ui.pcopy.hidden = !p.recorded;
+  if (!p.recorded) toy.ui.pcopyRow.hidden = true;
   toy.ui.prename.hidden = !!p.builtin;
   if (p.builtin) toy.ui.prenameRow.hidden = true;
 }
