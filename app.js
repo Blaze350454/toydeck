@@ -1217,6 +1217,7 @@ function renderSliders(toy) {
     setOn(toy.enabled[m]);
     btn.addEventListener('click', () => setOn(!toy.enabled[m]));
     input.addEventListener('input', () => {
+      if (input.dataset.hold !== undefined) { input.value = input.dataset.hold; return; }   // a bracket is being dragged
       const [lo, hi] = toy.limits[m];
       if (+input.value < lo || +input.value > hi) input.value = String(clamp(+input.value, lo, hi));   // never past a bracket
       const v = input.value / 100;
@@ -1359,31 +1360,65 @@ function addLimitBrackets(toy, m, wrap, input, out, title) {
     }
     draw();
   };
+  const startDrag = (side, e) => {
+    const h = handles[side];
+    e.preventDefault();
+    h.setPointerCapture(e.pointerId);
+    h.classList.add('dragging');
+    input.dataset.hold = input.value;   // while a bracket is held the level can't jump (see renderSliders)
+    showTip(side);
+    const move = (ev) => {
+      const r = input.getBoundingClientRect();
+      const x = ev.clientX - r.left + (side === 'lo' ? THUMB_PX / 2 : -THUMB_PX / 2);   // the bracket is beside the thumb
+      set(side, ((x - THUMB_PX / 2) / (r.width - THUMB_PX)) * 100);
+      input.dataset.hold = input.value;   // a bracket pushed past the level moves it on purpose
+    };
+    move(e);
+    const up = () => {
+      h.classList.remove('dragging');
+      hideTip();
+      h.removeEventListener('pointermove', move);
+      h.removeEventListener('pointerup', up);
+      h.removeEventListener('pointercancel', up);
+      setTimeout(() => { delete input.dataset.hold; }, 0);   // after any late input/change from the same touch
+      saveToySettings(toy);
+    };
+    h.addEventListener('pointermove', move);
+    h.addEventListener('pointerup', up);
+    h.addEventListener('pointercancel', up);
+  };
+  // A finger aimed at a bracket that lands just beside it, on the slider track, would make the level jump there
+  // (to 0 next to a [ at the far left, which stops the motor). Presses near a bracket, and nearer it than the
+  // thumb, grab the bracket instead.
+  const NEAR_PX = 22;
+  let grabbed = false;
+  const nearBracket = (x) => {
+    if (isLocked()) return null;
+    const dist = (el) => { const b = el.getBoundingClientRect(); return x < b.left ? b.left - x : x > b.right ? x - b.right : 0; };
+    const r = input.getBoundingClientRect();
+    const thumbX = r.left + THUMB_PX / 2 + (r.width - THUMB_PX) * (+input.value / 100);
+    const dThumb = Math.max(0, Math.abs(x - thumbX) - THUMB_PX / 2);
+    const best = ['lo', 'hi'].map((s) => [s, dist(handles[s])]).sort((a, b) => a[1] - b[1])[0];
+    return best[1] <= NEAR_PX && best[1] < dThumb ? best[0] : null;
+  };
+  wrap.addEventListener('pointerdown', (e) => {
+    grabbed = false;
+    if (e.button !== 0 || e.target !== input) return;   // presses on the brackets themselves are handled below
+    const side = nearBracket(e.clientX);
+    if (!side) return;
+    grabbed = true;
+    e.stopPropagation();   // the slider never sees it
+    startDrag(side, e);
+  }, true);
+  for (const t of ['touchstart', 'mousedown', 'click']) {
+    wrap.addEventListener(t, (e) => { if (grabbed || input.dataset.hold !== undefined) e.preventDefault(); }, { capture: true, passive: false });
+  }
   for (const [side, h] of Object.entries(handles)) {
     h.addEventListener('click', (e) => e.preventDefault());   // inside the label: don't hand the tap to the slider
     h.addEventListener('pointerdown', (e) => {
       if (isLocked()) return;
-      e.preventDefault();
-      h.setPointerCapture(e.pointerId);
-      h.classList.add('dragging');
-      showTip(side);
-      const move = (ev) => {
-        const r = input.getBoundingClientRect();
-        const x = ev.clientX - r.left + (side === 'lo' ? THUMB_PX / 2 : -THUMB_PX / 2);   // the bracket is beside the thumb
-        set(side, ((x - THUMB_PX / 2) / (r.width - THUMB_PX)) * 100);
-      };
-      move(e);
-      const up = () => {
-        h.classList.remove('dragging');
-        hideTip();
-        h.removeEventListener('pointermove', move);
-        h.removeEventListener('pointerup', up);
-        h.removeEventListener('pointercancel', up);
-        saveToySettings(toy);
-      };
-      h.addEventListener('pointermove', move);
-      h.addEventListener('pointerup', up);
-      h.addEventListener('pointercancel', up);
+      grabbed = true;
+      startDrag(side, e);
     });
     h.addEventListener('keydown', (e) => {
       const step = { ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1, PageDown: -10, PageUp: 10 }[e.key];

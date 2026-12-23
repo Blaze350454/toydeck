@@ -361,7 +361,9 @@ dialog::backdrop { background: #0008; }
 .type-flip { --type: var(--flip); }
 .type-suction { --type: var(--suction); }
 /* Motor slider limits: [ and ] brackets beside the thumb; the track outside them is shaded */
-.range-wrap { position: relative; margin-inline: 12px; }   /* room for the brackets' grab areas, so they never cover On/Off */
+/* Room for the brackets' grab areas. The right side is wider so a finger reaching for ] at 100% doesn't land on
+   On/Off and switch the motor off (it used to end 2 px from the button). */
+.range-wrap { position: relative; margin-inline: 12px 30px; }
 .lim-shade { position: absolute; inset-block: 25%; pointer-events: none; background: color-mix(in srgb, var(--card) 72%, transparent); }
 .lim-shade.lo { left: 0; }
 .lim-shade.hi { right: 0; }
