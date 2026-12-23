@@ -478,3 +478,6 @@ dialog::backdrop { background: #0008; }
 #pd-rec-time:empty { display: none; }
 .bars.dense { gap: 0; }
 .bars.dense div { border-radius: 0; }
+
+/* Shuffle pattern: what it is playing now */
+.shuffle-now { display: block; margin: 2px 0 6px; }

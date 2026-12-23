@@ -93,7 +93,10 @@ const BUILTIN = [
   { id: 'flutter', name: 'Flutter', stepMs: 50, steps: [0.9, 0.4, 0.9, 0.4, 0.9, 0.4, 0.7, 0.2] },
   { id: 'surge', name: 'Surge', stepMs: 100, steps: gen(40, (i, n) => Math.pow(Math.sin((Math.PI * i) / n), 3)) },
   { id: 'random', name: 'Random', stepMs: 150, steps: gen(64, () => 0.2 + 0.8 * rnd()) },
+  // Shuffle: plays a random built-in pattern for 30 s, then another (never the same one twice in a row).
+  { id: 'shuffle', name: 'Shuffle', shuffle: true, stepMs: 100, steps: [0] },
 ].map((p) => ({ ...p, builtin: true }));
+const SHUFFLE_MS = 30000;
 let customPatterns = store.get('toydeck.patterns', []);
 let recordings = store.get('toydeck.recordings', []);
 
@@ -104,6 +107,33 @@ const patternLength = (p) => (p.tracks ? p.tracks[0].length : p.steps.length);
 const patternValue = (p, motor, i) => {
   const track = p.tracks ? p.tracks[motor % p.tracks.length] : p.steps;
   return track[i % track.length];
+};
+// Shuffle state lives on whoever plays it: owner.shuf[key] = { id, ms } (a toy card, or a group's sections together).
+function pickShuffle(not = null) {
+  const pool = BUILTIN.filter((p) => !p.shuffle && p.id !== '__try' && p.id !== not);
+  return pool[Math.floor(Math.random() * pool.length)].id;
+}
+function shuffleState(owner, key) {
+  owner.shuf ??= {};
+  return (owner.shuf[key] ??= { id: pickShuffle(), ms: 0 });
+}
+// The pattern actually playing: Shuffle's current pick, or the pattern itself.
+function playing(owner, key, id) {
+  const p = findPattern(id);
+  return p.shuffle ? findPattern(shuffleState(owner, key).id) : p;
+}
+// Counts Shuffle's 30 s. True when it just moved on to another pattern (start it from the top).
+// Toys started by "Play on all" share one state, so call this once per state per tick.
+function stepShuffle(s, dt) {
+  s.ms += dt;
+  if (s.ms < SHUFFLE_MS) return false;
+  s.ms = 0;
+  s.id = pickShuffle(s.id);
+  return true;
+}
+const shuffleText = (owner, key) => {
+  const s = shuffleState(owner, key);
+  return `Now: ${findPattern(s.id).name} · next in ${fmtTime(SHUFFLE_MS - s.ms + 999)}`;
 };
 // Rename keeps the id, so toys playing it, sync and the pattern lists all follow. Returns false if it isn't yours.
 function renamePattern(id, name) {
@@ -487,7 +517,7 @@ function currentLevels(toy) {
   } else if (g) {
     out = groupMotorLevels(toy, g);   // in a group: its sections drive every motor
   } else if (toy.mode === 'pattern') {
-    const p = findPattern(toy.patternId);
+    const p = playing(toy, 'card', toy.patternId);
     const len = patternLength(p);
     const n = toy.motors;
     const strength = toy.running && toy.strengthOn ? toy.pStrength : 0;
@@ -521,10 +551,16 @@ function tick() {
   lastTick = now;
   advanceGroups(dt);
   if (live.rec) capturePatternRec(now);
+  const shuffled = new Map();   // Shuffle state -> moved on this tick
   for (const toy of toys.values()) {
-    // Speed Off freezes the pattern on its current step.
+    // Speed Off freezes the pattern on its current step (and Shuffle's clock).
     if (toy.mode === 'pattern' && toy.running && toy.speedOn) {
-      const p = findPattern(toy.patternId);
+      if (findPattern(toy.patternId).shuffle) {
+        const s = shuffleState(toy, 'card');
+        if (!shuffled.has(s)) shuffled.set(s, stepShuffle(s, dt));
+        if (shuffled.get(s)) toy.phase = 0;
+      }
+      const p = playing(toy, 'card', toy.patternId);
       toy.phase = (toy.phase + (dt * toy.pSpeed) / p.stepMs) % patternLength(p);
     }
     if (toy.rec) captureRecording(toy, now);
@@ -869,6 +905,7 @@ function buildToyCard(toy) {
     prenameRow: $('.prename-row', el),
     prenameInput: $('.prename-input', el),
     preview: $('.preview', el),
+    shuffleNow: $('.shuffle-now', el),
     pstrength: $('.pstrength', el),
     pstrengthOut: $('.pstrength-out', el),
     pspeed: $('.pspeed', el),
@@ -951,6 +988,7 @@ function buildToyCard(toy) {
     toy.patternId = ui.patternSel.value;
     ui.prenameRow.hidden = true;
     toy.phase = 0;
+    toy.shuf = null;   // Shuffle starts with a fresh pick
     if (findPattern(toy.patternId).recorded) setStrength(toy, 100);
     syncToyUI(toy);
   });
@@ -1587,7 +1625,8 @@ setInterval(updateKeeper, 1000);
 function drawPreview(toy) {
   const c = toy.ui.preview;
   const ctx = c.getContext('2d');
-  const p = findPattern(toy.patternId);
+  const p = playing(toy, 'card', toy.patternId);   // Shuffle: the pattern it's on now
+  toy.ui.previewOf = p.id;
   const len = patternLength(p);
   const tracks = p.tracks ?? [p.steps];
   const accent = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() || '#1f6feb';
@@ -1636,6 +1675,18 @@ function refreshPatternButtons(toy) {
   toy.ui.prename.hidden = !!p.builtin;
   if (p.builtin) toy.ui.prenameRow.hidden = true;
 }
+// Shuffle on a toy card: say what's playing and redraw the preview when it moves on.
+setInterval(() => {
+  for (const toy of toys.values()) {
+    if (!toy.ui) continue;
+    const on = toy.mode === 'pattern' && findPattern(toy.patternId).shuffle;
+    toy.ui.shuffleNow.hidden = !on;
+    if (!on) continue;
+    const t = shuffleText(toy, 'card');
+    if (toy.ui.shuffleNow.textContent !== t) toy.ui.shuffleNow.textContent = t;
+    if (toy.ui.previewOf !== shuffleState(toy, 'card').id) drawPreview(toy);
+  }
+}, 250);
 function refreshPatternSelects() {
   fillPatternSelect($('#all-pattern'));
   for (const g of toyGroups) {   // group sections list the shared patterns too: rebuild them on the next refresh
@@ -1936,16 +1987,25 @@ $('#apply-all').addEventListener('click', () => {
     say('All toys are on Manual. Turn things on with the buttons above, or Start on each toy.');
     return;
   }
+  const shared = { id: pickShuffle(), ms: 0 };   // Shuffle: every toy plays the same pick and moves on together
   for (const toy of toys.values()) {
     if (toy.motors === 0 || groupOf(toy)) continue;   // a group plays its own sections
     if (toy.rec) finishRecording(toy);
-    toy.mode = 'pattern'; toy.patternId = id; toy.phase = 0; toy.running = true; syncToyUI(toy);
+    toy.mode = 'pattern'; toy.patternId = id; toy.phase = 0; toy.running = true;
+    toy.shuf = { card: shared };
+    syncToyUI(toy);
   }
   say(`Playing “${findPattern(id).name}” on all toys${toyGroups.some((g) => g.members.length) ? ' (not on toys in a group)' : ''}.`);
 });
 $('#sync-all').addEventListener('click', () => {
   if (!panelOn) return;
-  for (const toy of toys.values()) toy.phase = 0;
+  let shared = null;   // toys on Shuffle join one shuffle, restarted
+  for (const toy of toys.values()) {
+    toy.phase = 0;
+    if (toy.mode !== 'pattern' || !findPattern(toy.patternId).shuffle || groupOf(toy)) continue;
+    shared ??= { ...shuffleState(toy, 'card'), ms: 0 };
+    toy.shuf = { card: shared };
+  }
   for (const g of toyGroups) groupRun(g).phase = {};
   say('Patterns synced.');
 });
@@ -1997,8 +2057,13 @@ function sectionLevel(g, type) {
   const s = section(g, type);
   if (!run.running || !s.on) return 0;
   if (s.mode === 'manual') return s.level;
-  return patternValue(findPattern(s.patternId), 0, Math.floor(run.phase[type] ?? 0)) * s.strength;
+  return patternValue(playing(run, 'mix', s.patternId), 0, Math.floor(run.phase[type] ?? 0)) * s.strength;
 }
+// Sections on Shuffle play one shared pick and move on together.
+const shuffleSections = (g) => groupTypes(g).filter((type) => {
+  const s = section(g, type);
+  return s.on && s.mode === 'pattern' && findPattern(s.patternId).shuffle;
+});
 function groupMotorLevels(toy, g) {
   return Array.from({ length: toy.motors }, (_, m) => {
     const type = toy.motorTypes[m];
@@ -2010,10 +2075,12 @@ function advanceGroups(dt) {
   for (const g of toyGroups) {
     const run = groupRun(g);
     if (!run.running) continue;
+    const mixing = shuffleSections(g);
+    if (mixing.length && stepShuffle(shuffleState(run, 'mix'), dt)) for (const type of mixing) run.phase[type] = 0;
     for (const type of groupTypes(g)) {
       const s = section(g, type);
       if (!s.on || s.mode !== 'pattern') continue;
-      const p = findPattern(s.patternId);
+      const p = playing(run, 'mix', s.patternId);
       run.phase[type] = ((run.phase[type] ?? 0) + (dt * s.speed) / p.stepMs) % patternLength(p);
     }
   }
@@ -2222,6 +2289,7 @@ function buildSection(g, type) {
       <select class="tg-sec-pattern" aria-label="${name}: Manual or a pattern"></select>
       <button type="button" class="motor-toggle tg-sec-on" aria-label="${name} on or off"></button>
     </div>
+    <small class="muted shuffle-now" hidden></small>
     <label class="slider-label tg-level"><span>Level <output>${pct(s.level)}</output></span>
       <input type="range" min="0" max="100" value="${Math.round(s.level * 100)}" aria-label="${name} level"></label>
     <div class="tg-pat-sliders">
@@ -2295,6 +2363,13 @@ function refreshGroupCards() {
       const text = `· ${motors} motor${motors === 1 ? '' : 's'}`;
       const c = $('.tg-sec-count', row);
       if (c.textContent !== text) c.textContent = text;
+      const now = $('.shuffle-now', row);
+      const s = section(g, type);
+      now.hidden = !(s.mode === 'pattern' && findPattern(s.patternId).shuffle);
+      if (!now.hidden) {
+        const t = shuffleText(run, 'mix');
+        if (now.textContent !== t) now.textContent = t;
+      }
     }
   }
 }
@@ -2365,7 +2440,7 @@ function fillEditorSelect() {
   pd.select.replaceChildren(
     new Option('— new pattern —', ''),
     ...byName(customPatterns).map((p) => new Option(p.name, p.id)),
-    ...BUILTIN.filter((p) => p.id !== '__try').map((p) => new Option(`${p.name} (copy)`, `copy:${p.id}`)),
+    ...BUILTIN.filter((p) => p.id !== '__try' && !p.shuffle).map((p) => new Option(`${p.name} (copy)`, `copy:${p.id}`)),
   );
 }
 function newPattern() {
