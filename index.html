@@ -99,6 +99,20 @@
       <p id="empty" class="empty">Tap <strong>+ Add toy</strong>, turn your toy on, and pick it from the list.
         Repeat for each toy. ToyDeck remembers them for next time.</p>
     </section>
+
+    <details id="tlog-box" class="tlog">
+      <summary>Troubleshooting</summary>
+      <label class="check"><input type="checkbox" id="tlog-on"> Keep a troubleshooting log on this device</label>
+      <p class="hint">Writes down what happens: your taps and settings, every time a toy starts or stops and what made it,
+        device sync and errors. With <strong>Sync devices</strong> on, it's also saved to your private sync repo every few
+        seconds (a file in its <code>debug</code> folder), so it can be read while it happens. No passwords or tokens go in it.
+        Turn it off when you're done.</p>
+      <div class="row wrap">
+        <button type="button" id="tlog-copy" class="ghost">Copy log</button>
+        <button type="button" id="tlog-clear" class="ghost">Clear log</button>
+      </div>
+      <pre id="tlog-view" class="tlog-view" aria-label="Latest log lines"></pre>
+    </details>
   </main>
 
   <template id="toy-tpl">

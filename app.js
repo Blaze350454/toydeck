@@ -51,7 +51,78 @@ const store = {
 let onStoreSet = null;
 const statusEl = $('#status');
 let statusTimer;
+// ---------- troubleshooting log ----------
+// Off by default. On: what happens on this device (taps and settings, every start and stop of a toy with the code
+// that caused it, device sync, errors) is kept here, and with Sync devices on it is also written to the private sync
+// repo as debug/<device>.json every few seconds, so a problem can be watched while it happens. Never holds the token.
+const TLOG_MAX = 1500;
+const tl = { on: store.get('toydeck.tlogOn', false), items: store.get('toydeck.tlog', []), timer: 0, upTimer: 0, sha: null, dirty: false };
+const tlDevice = (() => {
+  let id = store.get('toydeck.devId', null);
+  if (!id) { id = Math.random().toString(36).slice(2, 6); store.set('toydeck.devId', id); }
+  const kind = /Android|iPhone|iPad/.test(navigator.userAgent) ? 'phone' : (navigator.userAgentData?.platform || 'computer');
+  return `${kind}-${id}`.replace(/[^\w-]/g, '');
+})();
+function tlog(kind, msg) {
+  if (!tl.on) return;
+  const d = new Date();
+  const t = `${d.toTimeString().slice(0, 8)}.${String(d.getMilliseconds()).padStart(3, '0')}`;
+  tl.items.push(`${t} [${kind}] ${msg}`);
+  if (tl.items.length > TLOG_MAX) tl.items.splice(0, tl.items.length - TLOG_MAX);
+  tl.dirty = true;
+  clearTimeout(tl.timer);
+  tl.timer = setTimeout(() => { store.set('toydeck.tlog', tl.items); renderTlog(); }, 300);
+  if (!tl.upTimer) tl.upTimer = setTimeout(uploadTlog, 6000);   // at most one upload per 6 s
+}
+// "stopToy @725 < applySavedSettings @3020": who set it, from the call stack (line numbers in app.js)
+function callers() {
+  return (new Error().stack || '').split('\n').slice(3, 9)
+    .map((l) => l.trim().replace(/^at /, '').replace(/\s*\(?[a-z]+:\/\/[^\s)]*?\/app\.js:(\d+):\d+\)?/, ' @$1').replace(/[a-z]+:\/\/\S+/, '?'))
+    .join(' < ');
+}
+function watchRunning(toy) {
+  let running = !!toy.running;
+  Object.defineProperty(toy, 'running', {
+    enumerable: true,
+    get: () => running,
+    set(v) {
+      v = !!v;
+      if (v !== running) tlog('run', `${toy.name}: ${v ? 'started' : 'STOPPED'} by ${callers()}`);
+      running = v;
+    },
+  });
+  return toy;
+}
+async function uploadTlog() {
+  tl.upTimer = 0;
+  if (!tl.on || !tl.dirty || !sync.cfg) return;
+  tl.dirty = false;
+  const file = `debug/${tlDevice}.json`;
+  try {
+    const version = (await caches.keys().catch(() => [])).find((k) => k.startsWith('toydeck-')) ?? '?';
+    if (!tl.sha) {
+      const r = await ghFetch(`/contents/${file}`);
+      if (r.ok) tl.sha = (await r.json()).sha;
+    }
+    const body = { device: tlDevice, version, ua: navigator.userAgent, saved: new Date().toISOString(), log: tl.items.slice(-600) };
+    const r = await ghFetch(`/contents/${file}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message: `ToyDeck troubleshooting log from ${tlDevice}`, content: b64encode(JSON.stringify(body, null, 1)), ...(tl.sha ? { sha: tl.sha } : {}) }),
+    });
+    if (r.ok) tl.sha = (await r.json()).content.sha;
+    else { tl.sha = null; tl.dirty = true; }   // someone else's copy or a stale sha: fetch it again next time
+  } catch { tl.dirty = true; }
+  if (tl.dirty && !tl.upTimer) tl.upTimer = setTimeout(uploadTlog, 15000);
+}
+function renderTlog() {
+  const view = document.getElementById('tlog-view');
+  if (view && !view.closest('details')?.open) return;
+  if (view) { view.textContent = tl.items.slice(-40).join('\n'); view.scrollTop = view.scrollHeight; }
+}
+
 function say(msg, sticky = false) {
+  tlog('msg', msg);
   statusEl.textContent = msg;
   clearTimeout(statusTimer);
   if (!sticky) statusTimer = setTimeout(() => { statusEl.textContent = ''; }, 6000);
@@ -219,7 +290,7 @@ function saveToySettings(toy) {
 
 function makeToy(key, saved = {}) {
   const motors = saved.motors ?? 1;
-  return {
+  return watchRunning({
     key,
     device: null,
     name: saved.name || 'Toy',
@@ -268,7 +339,7 @@ function makeToy(key, saved = {}) {
     rec: null,        // active recording
     recDraft: null,   // finished recording waiting for a name
     collapsed: false, // card shows only picture + name; saved toys start this way
-  };
+  });
 }
 
 const watchedDevices = new WeakSet();
@@ -410,6 +481,7 @@ async function readBattery(toy, server) {
 }
 
 async function onDisconnected(toy) {
+  tlog('ble', `${toy.name}: Bluetooth disconnected (running: ${toy.running})`);
   toy.connected = false;
   toy.writing = false;
   toy.pending = null;
@@ -472,7 +544,9 @@ function pump(toy) {
         else await c.writeValue(bytes);
         toy.lastError = '';
       } catch (err) {
-        toy.lastError = `${c.uuid.slice(4, 8)}: ${err.message}`;
+        const e = `${c.uuid.slice(4, 8)}: ${err.message}`;
+        if (e !== toy.lastError) tlog('ble', `${toy.name}: write failed: ${e}`);
+        toy.lastError = e;
       }
     }
   })().finally(() => {
@@ -2852,6 +2926,7 @@ async function readRemote(file) {
   return out;
 }
 async function writeRemote(file, data, sha) {
+  tlog('sync', `writing ${file}`);
   const device = navigator.userAgentData?.platform || (/Android|iPhone|iPad/.test(navigator.userAgent) ? 'phone' : 'computer');
   const r = await ghFetch(`/contents/${file}`, {
     method: 'PUT',
@@ -2895,10 +2970,18 @@ async function syncOnce() {
   for (const [name, file] of Object.entries(SYNC_SECTIONS)) {
     if (!sha[name] || stable(merged[name]) !== stable(remote[name])) await writeRemote(file, merged[name], sha[name]);
   }
-  if (sync.rev !== rev) { const e = new Error('changed while syncing'); e.conflict = true; throw e; }   // merge again with the new change
-  if (Object.keys(SYNC_SECTIONS).some((n) => stable(merged[n]) !== stable(local[n])) || Object.keys(rename).length) applyMerged(merged, rename, local);
+  // `merged` is on GitHub now, so it is the new base, even if something changed here while this sync waited.
+  // (Retrying with the old base made this device's own sent copy look like the other device's change; a slider moved
+  // back to an earlier value then lost to it, and a "changed" minimum stopped a running toy. 2026-12-23.)
   sync.base = merged;
   store.set('toydeck.syncBase', merged);
+  // Changes made here meanwhile win; only what the other device changed is put in. In the usual case nothing moved
+  // meanwhile and this is just `merged`. The change made meanwhile has its own sync queued (sync.rev moved on).
+  const now = { toys: structuredClone(toySettings), patterns: byId(customPatterns), recordings: byId(recordings), groups: byId(toyGroups) };
+  const next = {};
+  for (const name of Object.keys(SYNC_SECTIONS)) next[name] = sync.rev === rev ? merged[name] : merge3(local[name], now[name], merged[name], mergers[name]);
+  if (sync.rev !== rev) tlog('sync', 'something changed here during the sync: kept this device\'s new values');
+  if (Object.keys(SYNC_SECTIONS).some((n) => stable(next[n]) !== stable(now[n])) || Object.keys(rename).length) applyMerged(next, rename, now);
 }
 
 async function syncNow() {
@@ -2908,14 +2991,17 @@ async function syncNow() {
   sync.timer = null;
   sync.busy = true;
   renderSyncStatus();
+  tlog('sync', 'sync started');
   try {
     for (let attempt = 0; ; attempt++) {
-      try { await syncOnce(); break; } catch (e) { if (!e.conflict || attempt >= 3) throw e; }
+      try { await syncOnce(); break; } catch (e) { tlog('sync', `try ${attempt + 1} failed: ${e.message}`); if (!e.conflict || attempt >= 3) throw e; }
     }
     sync.error = '';
     sync.last = Date.now();
+    tlog('sync', 'sync done');
   } catch (e) {
     sync.error = e.name === 'TypeError' ? 'no connection to GitHub' : e.message;
+    tlog('sync', `sync failed: ${sync.error}`);
     if (/token/.test(sync.error)) sync.repoOk = false;
   } finally {
     sync.busy = false;
@@ -2936,6 +3022,7 @@ onStoreSet = (key) => {
 // is left exactly as it is now: putting the sent copy back would undo a slider still being dragged, and a minimum
 // power that "changed" that way used to stop a running toy (2026-12-23).
 function applyMerged(m, rename, local) {
+  tlog('sync', 'putting in changes from the other device');
   sync.applying = true;
   const untouched = new Set();
   const groupsChanged = !local || stable(m.groups ?? {}) !== stable(local.groups);
@@ -2993,7 +3080,8 @@ function applyMerged(m, rename, local) {
 function applySavedSettings(toy, s, sent) {
   // What the other device changed is judged against what this device sent, not against the live toy: a minimum
   // power slider still being dragged here is not "the setup changed on your other device".
-  const setupOf = (x) => stable([x.motors, x.slots, x.motorTypes, x.minPowers]);
+  // Minimum power isn't part of it: a new minimum just applies, the toy keeps running.
+  const setupOf = (x) => stable([x.motors, x.slots, x.motorTypes]);
   const setupBefore = sent ? setupOf(sent) : setupOf(toy);
   if (!toy.device && s.name) toy.name = s.name;
   toy.motors = s.motors ?? toy.motors;
@@ -3014,6 +3102,10 @@ function applySavedSettings(toy, s, sent) {
   if (!toy.hasHeat && toy.heat) setHeat(toy, false);
   if ((!toy.hasSuck && toy.suck) || toy.suck > toy.suckLevels) setSuction(toy, toy.hasSuck ? toy.suckLevels : 0);
   for (const k of extrasOn(toy)) if (!toy.hasExtra[k]) setExtra(toy, k, false);
+  if (sent) {
+    const diff = Object.keys({ ...sent, ...s }).filter((k) => stable(sent[k]) !== stable(s[k]));
+    tlog('sync', `${shownName(toy)}: from the other device: ${diff.map((k) => `${k} ${stable(sent[k])} → ${stable(s[k])}`).join('; ') || 'nothing'}`);
+  }
   if (toy.running && setupOf(sent ? s : toy) !== setupBefore) {
     stopToy(toy);
     say(`${shownName(toy)}'s setup changed on your other device, so it stopped. Press Start.`, true);
@@ -3167,3 +3259,52 @@ restartBtn.addEventListener('click', async () => {
   } catch { /* offline: reload the cached copy */ }
   location.reload();
 });
+
+// ---------- troubleshooting log: what the user does, errors, and the on/off switch ----------
+{
+  // Which toy and which control: "J-VibTrefoil · Vibe minimum"
+  const where = (el) => {
+    const card = el.closest('article.toy');
+    const toy = card && [...toys.values()].find((t) => t.ui?.el === card);
+    const label = el.getAttribute('aria-label') || el.closest('label')?.innerText.split('\n')[0].trim()
+      || el.textContent.trim().split('\n')[0] || el.className;
+    return `${toy ? `${toy.name} · ` : ''}${label.slice(0, 60)}`;
+  };
+  document.addEventListener('change', (e) => {
+    const el = e.target;
+    if (!(el instanceof HTMLInputElement || el instanceof HTMLSelectElement) || el.id === 'tlog-on' || el.type === 'password') return;
+    tlog('you', `${where(el)} = ${el.type === 'checkbox' || el.type === 'radio' ? el.checked : el.value}`);
+  }, true);
+  document.addEventListener('click', (e) => {
+    const b = e.target.closest('button, summary');
+    if (b && !b.closest('#tlog-box')) tlog('you', `tapped ${where(b)}`);
+  }, true);
+  document.addEventListener('pointerup', (e) => {   // a [ or ] bracket let go: its new limits
+    const h = e.target.closest?.('.lim');
+    if (h) tlog('you', `${where(h)} → ${h.getAttribute('aria-valuenow')}%`);
+  }, true);
+  document.addEventListener('keydown', (e) => { if (e.code === 'Space') tlog('you', `Space key (on ${e.target.tagName.toLowerCase()})`); }, true);
+  addEventListener('error', (e) => tlog('error', `${e.message} @${e.lineno}`));
+  addEventListener('unhandledrejection', (e) => tlog('error', `unhandled: ${e.reason?.message ?? e.reason}`));
+  document.addEventListener('visibilitychange', () => tlog('app', `app ${document.visibilityState}`));
+
+  const on = $('#tlog-on');
+  on.checked = tl.on;
+  on.addEventListener('change', () => {
+    if (on.checked) { tl.on = true; tlog('app', `log on (${tlDevice}, ${navigator.userAgent})`); }
+    else { tlog('app', 'log off'); uploadTlog(); tl.on = false; }
+    store.set('toydeck.tlogOn', tl.on);
+  });
+  $('#tlog-box').addEventListener('toggle', renderTlog);
+  $('#tlog-copy').addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText(tl.items.join('\n')); say('Troubleshooting log copied.'); }
+    catch { say('Could not copy: select the text in the box instead.'); }
+  });
+  $('#tlog-clear').addEventListener('click', () => confirmTap($('#tlog-clear'), 'Tap again to clear', () => {
+    tl.items = [];
+    store.set('toydeck.tlog', tl.items);
+    tl.dirty = true;
+    renderTlog();
+  }));
+  if (tl.on) tlog('app', `app opened (${tlDevice})`);
+}
