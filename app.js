@@ -279,11 +279,12 @@ const readMinLocks = (s) => Array.from({ length: 4 }, (_, i) => s?.minLocks?.[i]
 const readPatMotors = (s) => Array.from({ length: 4 }, (_, i) => s?.patMotors?.[i] !== false);    // motors a pattern drives (default all)
 const limitLevel = (toy, m, v) => clamp(v, toy.limits[m][0] / 100, toy.limits[m][1] / 100);
 function saveToySettings(toy) {
-  toySettings[toy.key] = {
+  // A copy, not the live arrays: a slider still being dragged must not leak into the saved (and synced) settings.
+  toySettings[toy.key] = structuredClone({
     motors: toy.motors, slots: toy.slots, minPowers: toy.minPowers, minPower: toy.minPowers[0], limits: toy.limits, limitLocks: toy.limitLocks, minLocks: toy.minLocks, patMotors: toy.patMotors, linked: toy.linked, levels: toy.levels, name: toy.name,
     hasHeat: toy.hasHeat, hasSuck: toy.hasSuck, suckLevels: toy.suckLevels, motorTypes: toy.motorTypes,
     extras: Object.keys(EXTRAS).filter((k) => toy.hasExtra[k]),
-  };
+  });
   store.set('toydeck.toys', toySettings);
   renderGroups();
 }
@@ -2975,13 +2976,30 @@ async function syncOnce() {
   // back to an earlier value then lost to it, and a "changed" minimum stopped a running toy. 2026-12-23.)
   sync.base = merged;
   store.set('toydeck.syncBase', merged);
+  // Never move a control under the user's finger: wait until they let go (at most 30 s).
+  await handsFree();
   // Changes made here meanwhile win; only what the other device changed is put in. In the usual case nothing moved
   // meanwhile and this is just `merged`. The change made meanwhile has its own sync queued (sync.rev moved on).
   const now = { toys: structuredClone(toySettings), patterns: byId(customPatterns), recordings: byId(recordings), groups: byId(toyGroups) };
   const next = {};
-  for (const name of Object.keys(SYNC_SECTIONS)) next[name] = sync.rev === rev ? merged[name] : merge3(local[name], now[name], merged[name], mergers[name]);
+  for (const name of Object.keys(SYNC_SECTIONS)) next[name] = merge3(local[name], now[name], merged[name], mergers[name]);
   if (sync.rev !== rev) tlog('sync', 'something changed here during the sync: kept this device\'s new values');
   if (Object.keys(SYNC_SECTIONS).some((n) => stable(next[n]) !== stable(now[n])) || Object.keys(rename).length) applyMerged(next, rename, now);
+}
+
+// Is the user touching a control right now? Pointers held down, or a slider moved in the last 0.8 s (keyboard too).
+const hands = { down: new Set(), last: 0 };
+document.addEventListener('pointerdown', (e) => { hands.down.add(e.pointerId); hands.last = performance.now(); }, true);
+for (const t of ['pointerup', 'pointercancel']) document.addEventListener(t, (e) => { hands.down.delete(e.pointerId); hands.last = performance.now(); }, true);
+addEventListener('blur', () => hands.down.clear());
+document.addEventListener('input', () => { hands.last = performance.now(); }, true);
+async function handsFree(maxMs = 30000) {
+  const t0 = performance.now();
+  let logged = false;
+  while ((hands.down.size || performance.now() - hands.last < 800) && performance.now() - t0 < maxMs) {
+    if (!logged) { tlog('sync', 'waiting for you to let go before updating the screen'); logged = true; }
+    await new Promise((r) => setTimeout(r, 200));
+  }
 }
 
 async function syncNow() {
