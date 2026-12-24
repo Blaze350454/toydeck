@@ -2871,7 +2871,9 @@ async function syncOnce() {
   }
   const rev = sync.rev;
   const base = { toys: {}, patterns: {}, recordings: {}, groups: {}, ...sync.base };   // groups.json is newer than the rest
-  const local = { toys: { ...toySettings }, patterns: byId(customPatterns), recordings: byId(recordings), groups: byId(toyGroups) };
+  // A real copy: the saved toy settings share arrays with the live toy, and a slider moved while this sync waits on
+  // GitHub must not count as part of what was sent (see applyMerged).
+  const local = { toys: structuredClone(toySettings), patterns: byId(customPatterns), recordings: byId(recordings), groups: byId(toyGroups) };
   const remote = {}, sha = {};
   for (const [name, file] of Object.entries(SYNC_SECTIONS)) {
     const got = await readRemote(file);
@@ -2894,7 +2896,7 @@ async function syncOnce() {
     if (!sha[name] || stable(merged[name]) !== stable(remote[name])) await writeRemote(file, merged[name], sha[name]);
   }
   if (sync.rev !== rev) { const e = new Error('changed while syncing'); e.conflict = true; throw e; }   // merge again with the new change
-  if (Object.keys(SYNC_SECTIONS).some((n) => stable(merged[n]) !== stable(local[n])) || Object.keys(rename).length) applyMerged(merged, rename);
+  if (Object.keys(SYNC_SECTIONS).some((n) => stable(merged[n]) !== stable(local[n])) || Object.keys(rename).length) applyMerged(merged, rename, local);
   sync.base = merged;
   store.set('toydeck.syncBase', merged);
 }
@@ -2930,8 +2932,13 @@ onStoreSet = (key) => {
 };
 
 // Put a merged copy into this device: settings, cards, patterns, recordings.
-function applyMerged(m, rename) {
+// `local` is what this device sent. A toy whose merged settings equal it got nothing new from the other device, so it
+// is left exactly as it is now: putting the sent copy back would undo a slider still being dragged, and a minimum
+// power that "changed" that way used to stop a running toy (2026-12-23).
+function applyMerged(m, rename, local) {
   sync.applying = true;
+  const untouched = new Set();
+  const groupsChanged = !local || stable(m.groups ?? {}) !== stable(local.groups);
   try {
     for (const [from, to] of Object.entries(rename)) {
       const toy = toys.get(from);
@@ -2941,7 +2948,13 @@ function applyMerged(m, rename) {
     Object.assign(toySettings, m.toys);
     for (const [key, saved] of Object.entries(m.toys)) {
       const toy = toys.get(key);
-      if (toy) { applySavedSettings(toy, saved); continue; }
+      const mine = local?.toys[key];
+      if (toy && mine && !Object.values(rename).includes(key) && stable(mine) === stable(saved)) {
+        untouched.add(toy);
+        toySettings[key] = mine;
+        continue;
+      }
+      if (toy) { applySavedSettings(toy, saved, mine); continue; }
       const t = makeToy(key, saved);
       t.collapsed = true;
       toys.set(key, t);
@@ -2961,11 +2974,15 @@ function applyMerged(m, rename) {
     store.set('toydeck.patterns', customPatterns);
     store.set('toydeck.recordings', recordings);
     store.set('toydeck.groups', toyGroups);
-    for (const toy of toys.values()) if (findPattern(toy.patternId).id !== toy.patternId) toy.patternId = BUILTIN[0].id;   // deleted there
+    for (const toy of toys.values()) {
+      if (findPattern(toy.patternId).id === toy.patternId) continue;
+      toy.patternId = BUILTIN[0].id;   // deleted there
+      untouched.delete(toy);
+    }
     refreshPatternSelects();
     renderGroups();
     renderGroupCards();
-    for (const toy of toys.values()) if (toy.ui) syncToyUI(toy);
+    for (const toy of toys.values()) if (toy.ui && (groupsChanged || !untouched.has(toy))) syncToyUI(toy);
     $('#empty').hidden = toys.size > 0;
     updateCount();
   } finally {
@@ -2973,8 +2990,11 @@ function applyMerged(m, rename) {
   }
 }
 
-function applySavedSettings(toy, s) {
-  const setupBefore = stable([toy.motors, toy.slots, toy.motorTypes, toy.minPowers]);
+function applySavedSettings(toy, s, sent) {
+  // What the other device changed is judged against what this device sent, not against the live toy: a minimum
+  // power slider still being dragged here is not "the setup changed on your other device".
+  const setupOf = (x) => stable([x.motors, x.slots, x.motorTypes, x.minPowers]);
+  const setupBefore = sent ? setupOf(sent) : setupOf(toy);
   if (!toy.device && s.name) toy.name = s.name;
   toy.motors = s.motors ?? toy.motors;
   toy.slots = fitSlots(s.slots, toy.motors);
@@ -2994,7 +3014,7 @@ function applySavedSettings(toy, s) {
   if (!toy.hasHeat && toy.heat) setHeat(toy, false);
   if ((!toy.hasSuck && toy.suck) || toy.suck > toy.suckLevels) setSuction(toy, toy.hasSuck ? toy.suckLevels : 0);
   for (const k of extrasOn(toy)) if (!toy.hasExtra[k]) setExtra(toy, k, false);
-  if (toy.running && stable([toy.motors, toy.slots, toy.motorTypes, toy.minPowers]) !== setupBefore) {
+  if (toy.running && setupOf(sent ? s : toy) !== setupBefore) {
     stopToy(toy);
     say(`${shownName(toy)}'s setup changed on your other device, so it stopped. Press Start.`, true);
   }
