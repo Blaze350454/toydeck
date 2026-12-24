@@ -142,5 +142,8 @@ movie, use another app, lock the phone, or minimize ToyDeck on a PC. Patterns ke
 ## On a phone
 - The screen stays on while toys are connected and ToyDeck is on screen. You can still lock it yourself.
 
+## Troubleshooting
+At the bottom of the page. Tick **Keep a troubleshooting log on this device** and ToyDeck writes down what happens: your taps and settings, every time a toy starts or stops and what made it, device sync and errors. The newest lines show in the box. With **Sync devices** on, the log is also saved to your private sync repo every few seconds (in its `debug` folder), so someone helping you can read it while it happens. **Copy log** copies it, **Clear log** empties it. No passwords or tokens go in it. Turn it off when you're done.
+
 ## Privacy
-Everything stays on your device, unless you turn on **Sync devices**: then your toys' setup, patterns and recordings are also kept in your own private GitHub repo, and nowhere else. There are no ToyDeck accounts, no ToyDeck servers and no tracking. This site is just the app's files.
+Everything stays on your device, unless you turn on **Sync devices**: then your toys' setup, patterns and recordings (and the troubleshooting log, if you turned it on) are also kept in your own private GitHub repo, and nowhere else. There are no ToyDeck accounts, no ToyDeck servers and no tracking. This site is just the app's files.
