@@ -499,6 +499,15 @@ async function onDisconnected(toy) {
     await sleep(1500 * (i + 1));
     if (toys.has(toy.key) && !toy.connected && !toy.manualStop) await connectToy(toy, { quiet: i < 2 });
   }
+  // Still running (on its own or in a group)? Keep trying quietly for a few minutes: on a PC with several toys
+  // one often drops for a moment and is back half a minute later (seen in the troubleshooting log 2026-12-27).
+  const lost = () => toys.has(toy.key) && !toy.connected && !toy.manualStop && toyRunning(toy);
+  for (let i = 0; i < 12 && lost(); i++) {
+    await sleep(15000);
+    if (!lost()) break;
+    tlog('ble', `${toy.name}: trying to reconnect (${i + 1} of 12)`);
+    if (await connectToy(toy, { quiet: true })) break;   // it says "… connected." itself
+  }
 }
 
 // Reconnect toys Chrome still has permission for, without any taps (where Chrome supports it).
@@ -2285,7 +2294,7 @@ function setMember(g, toy, on) {
   for (const other of toyGroups) {
     if (other.members.includes(toy.key) && (other !== g || !on)) other.members = other.members.filter((k) => k !== toy.key);
   }
-  if (on && !g.members.includes(toy.key)) g.members.push(toy.key);
+  if (on && !g.members.includes(toy.key)) g.members = [...g.members, toy.key];   // a new list, never push: see syncOnce
   saveGroups();
   for (const t of toys.values()) if (t.ui) syncToyUI(t);
   refreshGroupCards();
@@ -2949,7 +2958,10 @@ async function syncOnce() {
   const base = { toys: {}, patterns: {}, recordings: {}, groups: {}, ...sync.base };   // groups.json is newer than the rest
   // A real copy: the saved toy settings share arrays with the live toy, and a slider moved while this sync waits on
   // GitHub must not count as part of what was sent (see applyMerged).
-  const local = { toys: structuredClone(toySettings), patterns: byId(customPatterns), recordings: byId(recordings), groups: byId(toyGroups) };
+  // Groups, patterns and recordings too: a group's member list was shared with the sync base, so tying a toy in
+  // changed the base as well, the next sync took GitHub's older list as the newer one and the toy fell out of its
+  // group (2026-12-27).
+  const local = structuredClone({ toys: toySettings, patterns: byId(customPatterns), recordings: byId(recordings), groups: byId(toyGroups) });
   const remote = {}, sha = {};
   for (const [name, file] of Object.entries(SYNC_SECTIONS)) {
     const got = await readRemote(file);
@@ -2974,13 +2986,13 @@ async function syncOnce() {
   // `merged` is on GitHub now, so it is the new base, even if something changed here while this sync waited.
   // (Retrying with the old base made this device's own sent copy look like the other device's change; a slider moved
   // back to an earlier value then lost to it, and a "changed" minimum stopped a running toy. 2026-12-23.)
-  sync.base = merged;
+  sync.base = structuredClone(merged);   // a copy: the live groups and toys are built from `merged` below
   store.set('toydeck.syncBase', merged);
   // Never move a control under the user's finger: wait until they let go (at most 30 s).
   await handsFree();
   // Changes made here meanwhile win; only what the other device changed is put in. In the usual case nothing moved
   // meanwhile and this is just `merged`. The change made meanwhile has its own sync queued (sync.rev moved on).
-  const now = { toys: structuredClone(toySettings), patterns: byId(customPatterns), recordings: byId(recordings), groups: byId(toyGroups) };
+  const now = structuredClone({ toys: toySettings, patterns: byId(customPatterns), recordings: byId(recordings), groups: byId(toyGroups) });
   const next = {};
   for (const name of Object.keys(SYNC_SECTIONS)) next[name] = merge3(local[name], now[name], merged[name], mergers[name]);
   if (sync.rev !== rev) tlog('sync', 'something changed here during the sync: kept this device\'s new values');

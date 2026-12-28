@@ -125,6 +125,8 @@ Tie toys together so their motors move as one. **Groups** sits between the All t
   group alone.
 - **Rename** and **Delete group** are at the bottom of the group. Deleting a group leaves its toys on their own, stopped.
 - Recordings aren't offered in a group, because a recording belongs to one toy.
+- If a toy in a running group loses Bluetooth, it stays in the group. ToyDeck tries a few times at once to get it
+  back, then keeps trying quietly every 15 seconds for 3 minutes, and the toy joins in again as soon as it reconnects.
 
 ## Run in background
 **Run in background: On** (in the All toys panel, on by default) keeps your toys going while you do something else: watch a
