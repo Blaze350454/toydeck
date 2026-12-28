@@ -257,7 +257,11 @@ let groupSig = '';                                // which function rows the pan
 // Name shown in the app. Every JoyHub toy's Bluetooth name starts with "J-" (J-Phantom, J-Pinhead...),
 // so it's left off on screen. toy.name keeps the real name: reconnecting and pictures match on it.
 function shownName(toy) {
-  return String(toy.name ?? '').replace(/^J[-_ ]+(?=\S)/i, '') || toy.name;
+  const name = String(toy.name ?? '').replace(/^J[-_ ]+(?=\S)/i, '') || toy.name;
+  // Two saved toys with one Bluetooth name (two of a model, or one toy saved twice): number the second one.
+  const same = [...toys.values()].filter((t) => t.name === toy.name).map((t) => t.key).sort();
+  const i = same.indexOf(toy.key);
+  return i > 0 ? `${name} ${i + 1}` : name;
 }
 function fitSlots(slots, n) {
   const out = (slots ?? []).slice(0, n);
@@ -375,6 +379,7 @@ async function addToy() {
     toy = makeToy(device.id, toySettings[device.id] ?? { name: device.name });
     toys.set(toy.key, toy);
     buildToyCard(toy);
+    for (const t of toys.values()) renderToyName(t);   // a second toy of the same name: "… 2" (see shownName)
   }
   attachDevice(toy, device);
   saveToySettings(toy);
@@ -493,7 +498,9 @@ async function onDisconnected(toy) {
   if (toy.rec) finishRecording(toy);
   if (!toys.has(toy.key)) return;
   refreshToyState(toy);
-  if (toy.manualStop) return;
+  if (toy.manualStop || toy.reconnecting) return;   // one reconnect loop per toy: a failed try can fire this again
+  toy.reconnecting = true;
+  try {
   // try to get it back a few times (toys drop out when they go out of range)
   for (let i = 0; i < 3 && toys.has(toy.key) && !toy.connected && !toy.manualStop; i++) {
     await sleep(1500 * (i + 1));
@@ -507,6 +514,9 @@ async function onDisconnected(toy) {
     if (!lost()) break;
     tlog('ble', `${toy.name}: trying to reconnect (${i + 1} of 12)`);
     if (await connectToy(toy, { quiet: true })) break;   // it says "… connected." itself
+  }
+  } finally {
+    toy.reconnecting = false;
   }
 }
 
@@ -1704,14 +1714,18 @@ function updateCount() {
 // Keep the screen on while toys are connected and ToyDeck is on screen. Locking the phone or switching
 // apps is fine with Run in background on (see below).
 let wakeLock = null;
+let wakeLockAsking = false;
 async function updateWakeLock() {
-  if (!('wakeLock' in navigator)) return;
+  if (!('wakeLock' in navigator) || wakeLockAsking) return;
   const want = document.visibilityState === 'visible' && [...toys.values()].some((t) => t.connected);
   if (want && !wakeLock) {
+    wakeLockAsking = true;
     try {
-      wakeLock = await navigator.wakeLock.request('screen');
-      wakeLock.addEventListener('release', () => { wakeLock = null; });
-    } catch { /* battery saver or not allowed */ }
+      const lock = await navigator.wakeLock.request('screen');
+      lock.addEventListener('release', () => { if (wakeLock === lock) wakeLock = null; });
+      wakeLock = lock;
+    } catch { /* battery saver or not allowed */ } finally { wakeLockAsking = false; }
+    if (wakeLock && !(document.visibilityState === 'visible' && [...toys.values()].some((t) => t.connected))) updateWakeLock();   // changed meanwhile
   } else if (!want && wakeLock) {
     wakeLock.release().catch(() => {});
     wakeLock = null;
@@ -1875,7 +1889,26 @@ setInterval(() => {
     if (toy.ui.previewOf !== shuffleState(toy, 'card').id) drawPreview(toy);
   }
 }, 250);
+// A pattern deleted (here, or on the other device) while a toy or group section plays it: stop that toy or group.
+// Otherwise it would fall back to Steady, which is constant power at the pattern's strength.
+function stopOrphanedPatterns() {
+  const gone = (id) => id !== '__try' && findPattern(id).id !== id;
+  for (const toy of toys.values()) {
+    if (toy.mode !== 'pattern' || !gone(toy.patternId)) continue;
+    toy.patternId = 'wave';
+    if (toy.running && !groupOf(toy)) { setRunning(toy, false); say(`${shownName(toy)}'s pattern was deleted, so it stopped.`, true); }
+  }
+  for (const g of toyGroups) {
+    const types = Object.keys(g.sections ?? {}).filter((t) => g.sections[t].mode === 'pattern' && gone(g.sections[t].patternId));
+    if (!types.length) continue;
+    for (const t of types) g.sections[t] = { ...g.sections[t], patternId: 'wave' };
+    const run = groupRun(g);
+    if (run.running) { run.running = false; say(`A pattern ${g.name} was playing was deleted, so the group stopped.`, true); }
+    run.sig = '';
+  }
+}
 function refreshPatternSelects() {
+  stopOrphanedPatterns();
   fillPatternSelect($('#all-pattern'));
   for (const g of toyGroups) {   // group sections list the shared patterns too: rebuild them on the next refresh
     const run = tgRun.get(g.id);
@@ -2594,7 +2627,10 @@ $('#restore-file').addEventListener('change', async (e) => {
     && store.set('toydeck.groups', toyGroups);
   if (!ok) { say('Not enough browser storage to restore everything.', true); return; }
   for (const [key, saved] of Object.entries(toySettings)) {
-    if (toys.has(key)) continue;
+    if (toys.has(key)) {   // already here: its live settings take the backup's, or the next save writes the old ones back
+      if (key in (data.toys ?? {})) applySavedSettings(toys.get(key), saved);
+      continue;
+    }
     const toy = makeToy(key, saved);
     toys.set(key, toy);
     buildToyCard(toy);
@@ -2921,7 +2957,7 @@ function ghError(r, what) {
 async function readRemote(file) {
   const c = sync.cache[file];
   const r = await ghFetch(`/contents/${file}`, { headers: c?.etag ? { 'If-None-Match': c.etag } : {} });
-  if (r.status === 304) return c;
+  if (r.status === 304) return { ...c, data: structuredClone(c.data) };   // a copy: see applyMerged
   if (r.status === 404) return { data: null, sha: null };   // repo access was checked first: the file just isn't there yet
   if (!r.ok) throw ghError(r, 'read');
   const j = await r.json();
@@ -2933,7 +2969,7 @@ async function readRemote(file) {
   }
   const out = { etag: r.headers.get('ETag'), data: JSON.parse(text), sha: j.sha };
   sync.cache[file] = out;
-  return out;
+  return { ...out, data: structuredClone(out.data) };
 }
 async function writeRemote(file, data, sha) {
   tlog('sync', `writing ${file}`);
@@ -2944,7 +2980,7 @@ async function writeRemote(file, data, sha) {
     body: JSON.stringify({ message: `ToyDeck sync from ${device}`, content: b64encode(JSON.stringify(data)), ...(sha ? { sha } : {}) }),
   });
   if (!r.ok) throw ghError(r, 'write to');
-  sync.cache[file] = { etag: null, data, sha: (await r.json()).content.sha };
+  sync.cache[file] = { etag: null, data: structuredClone(data), sha: (await r.json()).content.sha };
 }
 
 async function syncOnce() {
@@ -3053,6 +3089,9 @@ onStoreSet = (key) => {
 // power that "changed" that way used to stop a running toy (2026-12-23).
 function applyMerged(m, rename, local) {
   tlog('sync', 'putting in changes from the other device');
+  // A copy: `m` holds objects that are also in the sync cache (the last copy read from or written to GitHub). A group
+  // renamed or a toy taken out here would change that copy too, and the next sync would see nothing to send.
+  m = structuredClone(m);
   sync.applying = true;
   const untouched = new Set();
   const groupsChanged = !local || stable(m.groups ?? {}) !== stable(local.groups);
@@ -3091,6 +3130,7 @@ function applyMerged(m, rename, local) {
     store.set('toydeck.patterns', customPatterns);
     store.set('toydeck.recordings', recordings);
     store.set('toydeck.groups', toyGroups);
+    stopOrphanedPatterns();
     for (const toy of toys.values()) {
       if (findPattern(toy.patternId).id === toy.patternId) continue;
       toy.patternId = BUILTIN[0].id;   // deleted there
