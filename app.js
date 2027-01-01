@@ -932,6 +932,7 @@ function setStrength(toy, pct) {
 // Toy pictures, looked up by the toy's Bluetooth name. To add one: put the image in toys/
 // (and in FILES in sw.js) and add a line here. The key is the name lowercased with only letters and digits.
 const TOY_PICS = {
+  jdukedazzle: 'toys/j-dukedazzle.webp',   // J-DukeDazzle3 matches by prefix
   jeudora: 'toys/j-eudora.webp',
   jfaunus: 'toys/j-faunus.webp',
   jflamewing: 'toys/j-flamewing.webp',
